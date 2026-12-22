@@ -255,7 +255,7 @@ The two are independent of each other, and every server has its own settings.
 - An `entryUUID` the test data or an Add request brings is kept as it is written. It has to be one UUID in the
   usual form (`1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b`): anything else is an `ArgumentException` in test code and
   `invalidAttributeSyntax` or `constraintViolation` for a client. That two entries bring the same value is not checked.
-  An entry named by an `entryUUID` has the one in its name. The option and a computed attribute of that name exclude each other.
+  An entry named by an `entryUUID` has the one in its name; test data that brings another one with it is refused. The option and a computed attribute of that name exclude each other.
 - A client that tries to modify it gets `constraintViolation`, as from OpenLDAP. Test code can change it with `Directory.Update`.
 - It is operational: ask for it by name or with `+`; `*` and a search without an attribute list do not return it.
 - Without the option nothing is generated or checked, and `entryUUID` is an attribute like any other to a client
@@ -266,8 +266,9 @@ The two are independent of each other, and every server has its own settings.
 
 - A client bound as that DN finds the same entries and gets the same attributes, except the hidden ones, whether it
   asks by name in any case, with `*` or with `+`. A filter on a hidden attribute matches nothing, and neither does its
-  negation; a Compare ends with `insufficientAccessRights`; sorting treats the attribute as missing. OpenLDAP does the same for
-  an attribute its access rules withhold.
+  negation; a Compare ends with `insufficientAccessRights`. OpenLDAP does the same for an attribute its access rules
+  withhold. Sorting treats the attribute as missing, where OpenLDAP sorts by the values it withholds.
+- Name attributes as the data does: an OID or an alternate name (`rfc822Mailbox` for `mail`) is not resolved and hides nothing.
 - A client no rule names sees everything, as before. That goes for anonymous clients too: once
   `AllowAnonymousSearch()` lets them search, they need `WithAttributesHiddenFromAnonymous` to be kept from something.
 - The rule goes by who is bound on the connection now, so another bind changes what it sees. It is kept by DN: the user

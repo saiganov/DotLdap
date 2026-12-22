@@ -12,14 +12,16 @@ public sealed partial class InMemoryDirectory
     /// Gives every entry an <c>entryUUID</c>, as OpenLDAP does: a random UUID in its text form
     /// (<c>1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b</c>), whether the entry comes from code, LDIF, JSON or an Add
     /// request. Off by default; generic flavour only (Active Directory has <c>objectGUID</c>). Turned on while the
-    /// directory holds entries, it gives those without an <c>entryUUID</c> one each; turned off, it takes none away.
+    /// directory holds entries, it gives those without an <c>entryUUID</c> one each and leaves the values that are there
+    /// unchecked; turned off, it takes none away.
     /// <list type="bullet">
     /// <item>An <c>entryUUID</c> the new entry brings is kept as it is. It has to be one UUID: anything else is an
     /// <see cref="ArgumentException"/> from <see cref="Add(Entry)"/> and invalidAttributeSyntax or
     /// constraintViolation for a client.</item>
     /// <item>The value stays through changes, renames and moves. An entry added under the name of a removed one is
     /// a new entry with a new value.</item>
-    /// <item>An entry named by its entryUUID (<c>entryUUID=1b4e...,ou=users,...</c>) has the one in its name.</item>
+    /// <item>An entry named by its entryUUID (<c>entryUUID=1b4e...,ou=users,...</c>) has the one in its name. Bringing
+    /// another one is an error like a value that is no UUID.</item>
     /// <item>A client cannot change it with Modify (constraintViolation). <see cref="Update"/> can, to set up a
     /// test, and what it does is left alone, also when it removes the value.</item>
     /// </list>
@@ -36,7 +38,11 @@ public sealed partial class InMemoryDirectory
             {
                 if (value && _virtual.Any(p => IsEntryUuid(p.AttributeName))) throw ComputedAndGenerated();
                 _generateEntryUuids = value;
-                foreach (var entry in _entries) EnsureEntryUuid(entry);
+                foreach (var entry in _entries)
+                {
+                    TakeEntryUuidFromName(entry);
+                    EnsureEntryUuid(entry);
+                }
                 Invalidate();
             }
         }
@@ -45,6 +51,14 @@ public sealed partial class InMemoryDirectory
     private void EnsureEntryUuid(Entry entry)
     {
         if (_generateEntryUuids && !entry.Has(EntryUuid)) entry.Set(EntryUuid, Guid.NewGuid().ToString("D"));
+    }
+
+    /// <summary>For entries from test code: what is wrong with the entryUUID the entry brings or has in its name, or null.</summary>
+    private string? EntryUuidProblem(Entry entry)
+    {
+        TakeEntryUuidFromName(entry);
+        if (CheckEntryUuid(entry) is { } bad) return bad.Message;
+        return ChangesEntryUuid(entry, entry.Dn.Leaf!) ? $"{EntryUuid}: the name of the entry says another one than its attribute." : null;
     }
 
     /// <summary>What is wrong with the entryUUID a new entry brings, or null. Nothing is looked at unless the directory generates them.</summary>

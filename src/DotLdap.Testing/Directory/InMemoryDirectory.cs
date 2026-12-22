@@ -147,7 +147,7 @@ public sealed partial class InMemoryDirectory : IDirectoryView
     /// </summary>
     /// <param name="entry">The entry.</param>
     /// <returns>This directory, for chaining.</returns>
-    /// <exception cref="ArgumentException">The entry is the root DSE, or brings an entryUUID that is none while <see cref="GenerateEntryUuids"/> is on.</exception>
+    /// <exception cref="ArgumentException">The entry is the root DSE, or brings an entryUUID that is none, or not the one in its name, while <see cref="GenerateEntryUuids"/> is on.</exception>
     /// <exception cref="InvalidOperationException">An entry has the name already.</exception>
     public InMemoryDirectory Add(Entry entry)
     {
@@ -155,8 +155,7 @@ public sealed partial class InMemoryDirectory : IDirectoryView
         {
             if (entry.Dn.IsRoot) throw new ArgumentException("The root DSE cannot be added as an entry.");
             var stored = entry.Clone();
-            TakeEntryUuidFromName(stored);
-            if (CheckEntryUuid(stored) is { } badUuid) throw new ArgumentException($"Entry '{entry.Dn}': {badUuid.Message}", nameof(entry));
+            if (EntryUuidProblem(stored) is { } problem) throw new ArgumentException($"Entry '{entry.Dn}': {problem}", nameof(entry));
             // Test data that brings its own "Domain Users" takes the place of the one created automatically.
             var replaced = Layout.IsActiveDirectory && IsThisDomainsDomainUsers(stored) ? GeneratedDomainUsers() : null;
             // So does an explicit entry for a container that so far only existed because something below it
@@ -175,7 +174,6 @@ public sealed partial class InMemoryDirectory : IDirectoryView
                 _placeholders.Remove(placeholder);
                 // Still the same entry, now with its data: a client may have read its entryUUID already.
                 if (!stored.Has(EntryUuid)) stored.SetBinary(EntryUuid, placeholder.GetValues(EntryUuid).ToArray());
-                EnsureEntryUuid(stored);
                 ReplaceStored(placeholder, stored);
             }
             else
@@ -528,8 +526,7 @@ public sealed partial class InMemoryDirectory : IDirectoryView
 
     private Entry Materialize(Entry entry, IReadOnlyList<string>? requested, IReadOnlySet<string>? hidden = null)
     {
-        var copy = entry.Clone();
-        if (hidden is not null) RemoveHidden(copy, hidden);
+        var copy = hidden is null ? entry.Clone() : CloneWithout(entry, hidden);
         var allOperational = requested is null || requested.Contains("+");
         foreach (var provider in _virtual)
         {
@@ -562,9 +559,7 @@ public sealed partial class InMemoryDirectory : IDirectoryView
         // All of them before the first is stored: an entry that is refused leaves nothing behind.
         foreach (var parent in missing)
         {
-            var named = new Entry(parent);
-            TakeEntryUuidFromName(named);
-            if (CheckEntryUuid(named) is { } badUuid) throw new ArgumentException($"Entry '{parent}': {badUuid.Message}");
+            if (EntryUuidProblem(new Entry(parent)) is { } problem) throw new ArgumentException($"Entry '{parent}': {problem}");
         }
         foreach (var parent in missing)
         {

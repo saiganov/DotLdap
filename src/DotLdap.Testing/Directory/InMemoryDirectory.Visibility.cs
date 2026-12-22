@@ -18,7 +18,7 @@ public sealed partial class InMemoryDirectory
     /// logged in by another name (<c>DOMAIN\user</c>, SASL). The entry need not exist yet, and the rule stays with
     /// the DN when an entry is renamed.
     /// </param>
-    /// <param name="attributes">The attributes to hide. They replace those of an earlier call for the same client; none lifts the rule.</param>
+    /// <param name="attributes">The attributes to hide, by the names the data uses: an OID or an alternate name is not resolved and hides nothing. They replace those of an earlier call for the same client; none lifts the rule.</param>
     /// <returns>This directory, for chaining.</returns>
     /// <remarks>
     /// A rule takes effect with the next request, also on connections that are already open. It is about reading
@@ -53,9 +53,15 @@ public sealed partial class InMemoryDirectory
         lock (_gate) return _hidden.GetValueOrDefault(client?.Normalized ?? "");
     }
 
-    private static void RemoveHidden(Entry copy, IReadOnlySet<string> hidden)
+    /// <summary>
+    /// A copy that never had the hidden attributes. Removing them from a full copy would leave a gap that the next
+    /// attribute fills, and the order of the others would tell whether the hidden one is there.
+    /// </summary>
+    private static Entry CloneWithout(Entry entry, IReadOnlySet<string> hidden)
     {
-        foreach (var name in copy.Attributes.Select(a => a.Name).Where(n => hidden.Contains(FilterEvaluator.StripOptions(n))).ToArray())
-            copy.Remove(name);
+        var copy = new Entry(entry.Dn);
+        foreach (var attribute in entry.Attributes.Where(a => !hidden.Contains(FilterEvaluator.StripOptions(a.Name))))
+            copy.AddBinary(attribute.Name, attribute.Values.ToArray());
+        return copy;
     }
 }

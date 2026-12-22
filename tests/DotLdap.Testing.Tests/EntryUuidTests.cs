@@ -48,6 +48,35 @@ public class EntryUuidTests
         Assert.Throws<DirectoryOperationException>(() => connection.SendRequest(request)).Response.ResultCode;
 
     [Fact]
+    public void Turned_on_later_it_takes_the_uuid_an_entry_is_named_by()
+    {
+        using var server = LdapTestServer.Create().WithUser("admin", "admin-secret")
+            .WithEntry($"entryUUID={Given},{Users}", e => e.Set("objectClass", "person")).Start();
+        server.Directory.GenerateEntryUuids = true;
+        using var admin = Admin(server);
+        Assert.Equal(Given, Uuid(admin, $"entryUUID={Given},{Users}"));
+
+        admin.SendRequest(new ModifyDNRequest($"entryUUID={Given},{Users}", "dc=example,dc=com", $"entryUUID={Given}"));
+        Assert.Equal(Given, Uuid(admin, $"entryUUID={Given},dc=example,dc=com"));
+    }
+
+    [Fact]
+    public void Test_data_whose_name_and_attribute_disagree_is_refused()
+    {
+        const string other = "3d813cbb-47fb-42ba-91df-831e1593ac29";
+        using var server = Generating().Start();
+        var before = server.Directory.Count;
+
+        Assert.Throws<ArgumentException>(() => server.Directory.Add($"entryUUID={Given},{Users}", e => e.Set("entryUUID", other)));
+        Assert.Throws<ArgumentException>(() => server.Directory.Add($"entryUUID={Given}+entryUUID={other},{Users}", _ => { }));
+        Assert.Throws<ArgumentException>(() => server.Directory.Add($"cn=x,entryUUID={Given}+entryUUID={other},{Users}", _ => { }));
+        Assert.Equal(before, server.Directory.Count);
+
+        server.Directory.Add($"entryUUID={Given},{Users}", e => e.Set("entryUUID", Given.ToUpperInvariant())); // the same one in other letters
+        Assert.Equal(before + 1, server.Directory.Count);
+    }
+
+    [Fact]
     public void Every_entry_gets_its_own_uuid_wherever_it_comes_from()
     {
         using var server = LdapTestServer.Create()

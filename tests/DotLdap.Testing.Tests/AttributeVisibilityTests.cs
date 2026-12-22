@@ -68,6 +68,23 @@ public class AttributeVisibilityTests
     }
 
     [Fact]
+    public void The_order_of_the_other_attributes_does_not_tell_whether_the_hidden_one_is_there()
+    {
+        using var server = LdapTestServer.Create()
+            .WithUser("svc", "svc-secret")
+            .WithUser("with", "x", u => u.Email("with@example.com").Attribute("title", "t"))
+            .WithUser("without", "x", u => u.Attribute("title", "t"))
+            .WithHiddenAttributes("svc", "mail").Start();
+        var hidden = server.Directory.HiddenFrom(server.Directory.UserDn("svc"));
+
+        // Read here and not through a client library, which keeps attributes in an order of its own.
+        string[] Names(string user) => server.Directory.Search(server.Directory.UserDn(user), Protocol.SearchScope.BaseObject,
+            new Protocol.LdapFilter.Present("objectClass"), ["*", "+"], hidden)[0].Attributes.Select(a => a.Name).ToArray();
+        Assert.DoesNotContain("mail", Names("with"));
+        Assert.Equal(Names("without"), Names("with"));
+    }
+
+    [Fact]
     public void A_plain_search_shows_the_attribute_to_nobody()
     {
         using var server = Configured().Start();
