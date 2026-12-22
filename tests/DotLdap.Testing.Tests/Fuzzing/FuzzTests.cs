@@ -485,17 +485,29 @@ public class FuzzTests
         for (var attempt = 0; attempt < 8; attempt++)
         {
             var mutant = mutator.Mutate(input);
-            try
-            {
-                LdapDecoder.Decode(mutant);
-                return mutant;
-            }
-            catch (LdapProtocolException)
-            {
-                // try another one
-            }
+            if (ServerCanDecode(mutant)) return mutant;
         }
         return null;
+    }
+
+    /// <summary>
+    /// Whether the server gets a request out of these bytes. They pass the frame reader before the decoder, and it is
+    /// the stricter of the two: it refuses an outer length of indefinite form, which the decoder alone would take.
+    /// </summary>
+    internal static bool ServerCanDecode(byte[] input)
+    {
+        try
+        {
+            using var stream = new MemoryStream(input);
+            var frame = LdapFrameReader.ReadAsync(stream, int.MaxValue, CancellationToken.None).AsTask().GetAwaiter().GetResult();
+            if (frame is null || frame.Length != input.Length) return false;
+            LdapDecoder.Decode(frame);
+            return true;
+        }
+        catch (Exception e) when (e is LdapProtocolException or EndOfStreamException)
+        {
+            return false;
+        }
     }
 
     [Fact]
