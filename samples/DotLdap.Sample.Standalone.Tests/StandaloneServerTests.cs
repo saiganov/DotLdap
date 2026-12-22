@@ -6,24 +6,24 @@ namespace DotLdap.Sample.Standalone.Tests;
 public sealed class StandaloneServerTests
 {
     [Fact]
-    public void A_client_logs_in_over_ldaps_and_searches()
+    public async Task A_client_logs_in_over_ldaps_and_searches()
     {
         // Port 0: a free port, so the test does not depend on 10389 being available.
         using var server = StandaloneServer.Start(new StandaloneSettings(Port: 0, LdapsPort: 0));
         var options = new LdapConnectionOptions().UseSsl()
             .ConfigureRemoteCertificateValidationCallback((_, certificate, _, _) => certificate?.GetCertHashString() == server.Certificate!.GetCertHashString());
         using var connection = new LdapConnection(options);
-        connection.Connect(server.Host, server.LdapsPort!.Value);
-        connection.Bind("uid=alice,ou=users,dc=example,dc=com", "alice-secret");
+        await connection.ConnectAsync(server.Host, server.LdapsPort!.Value, TestContext.Current.CancellationToken);
+        await connection.BindAsync("uid=alice,ou=users,dc=example,dc=com", "alice-secret", TestContext.Current.CancellationToken);
 
-        var results = connection.Search("dc=example,dc=com", LdapConnection.ScopeSub, "(memberOf=cn=staff,ou=groups,dc=example,dc=com)", ["uid"], false);
+        var results = await connection.SearchAsync("dc=example,dc=com", LdapConnection.ScopeSub, "(memberOf=cn=staff,ou=groups,dc=example,dc=com)", ["uid"], false, TestContext.Current.CancellationToken);
         var names = new List<string>();
-        while (results.HasMore()) names.Add(results.Next().GetAttribute("uid").StringValue);
+        await foreach (var entry in results.WithCancellation(TestContext.Current.CancellationToken)) names.Add(entry.Get("uid").StringValue);
         Assert.Equal(["alice", "bob"], names.Order());
     }
 
     [Fact]
-    public void The_active_directory_flavour_and_extra_data_come_from_the_command_line()
+    public async Task The_active_directory_flavour_and_extra_data_come_from_the_command_line()
     {
         var ldif = Path.GetTempFileName();
         File.WriteAllText(ldif, """
@@ -37,8 +37,8 @@ public sealed class StandaloneServerTests
         {
             using var server = StandaloneServer.Start(StandaloneSettings.Parse(["--port", "0", "--ldaps-port", "0", "--ad", "--ldif", ldif]));
             using var connection = new LdapConnection();
-            connection.Connect(server.Host, server.Port);
-            connection.Bind(@"CORP\carol", "carol-secret");
+            await connection.ConnectAsync(server.Host, server.Port, TestContext.Current.CancellationToken);
+            await connection.BindAsync(@"CORP\carol", "carol-secret", TestContext.Current.CancellationToken);
             Assert.True(connection.Bound);
         }
         finally

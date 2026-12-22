@@ -21,35 +21,37 @@ public class NovellClientTests : IDisposable
         .ConfigureRemoteCertificateValidationCallback((_, certificate, _, _) =>
             certificate is not null && certificate.GetCertHashString() == _server.Certificate!.GetCertHashString());
 
-    private static List<LdapEntry> SearchAll(LdapConnection connection, string filter, params string[] attributes)
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    private static async Task<List<LdapEntry>> SearchAllAsync(LdapConnection connection, string filter, params string[] attributes)
     {
-        var results = connection.Search("dc=example,dc=com", LdapConnection.ScopeSub, filter, attributes, false);
+        var results = await connection.SearchAsync("dc=example,dc=com", LdapConnection.ScopeSub, filter, attributes, false, Cancel);
         var entries = new List<LdapEntry>();
-        while (results.HasMore()) entries.Add(results.Next());
+        await foreach (var entry in results.WithCancellation(Cancel)) entries.Add(entry);
         return entries;
     }
 
     [Fact]
-    public void Plain_bind_and_search()
+    public async Task Plain_bind_and_search()
     {
         using var connection = new LdapConnection();
-        connection.Connect(_server.Host, _server.Port);
-        connection.Bind(AliceDn, "alice-secret");
+        await connection.ConnectAsync(_server.Host, _server.Port, Cancel);
+        await connection.BindAsync(AliceDn, "alice-secret", Cancel);
         Assert.True(connection.Bound);
 
-        var entries = SearchAll(connection, "(|(uid=alice)(uid=bob))", "uid", "mail", "memberOf");
+        var entries = await SearchAllAsync(connection, "(|(uid=alice)(uid=bob))", "uid", "mail", "memberOf");
         Assert.Equal(2, entries.Count);
         var alice = entries.Single(e => e.Dn == AliceDn);
-        Assert.Equal("alice@example.com", alice.GetAttribute("mail").StringValue);
-        Assert.Equal("cn=admins,ou=groups,dc=example,dc=com", alice.GetAttribute("memberOf").StringValue);
+        Assert.Equal("alice@example.com", alice.Get("mail").StringValue);
+        Assert.Equal("cn=admins,ou=groups,dc=example,dc=com", alice.Get("memberOf").StringValue);
     }
 
     [Fact]
-    public void Wrong_password_is_rejected()
+    public async Task Wrong_password_is_rejected()
     {
         using var connection = new LdapConnection();
-        connection.Connect(_server.Host, _server.Port);
-        var e = Assert.Throws<LdapException>(() => connection.Bind(AliceDn, "nope"));
+        await connection.ConnectAsync(_server.Host, _server.Port, Cancel);
+        var e = await Assert.ThrowsAsync<LdapException>(() => connection.BindAsync(AliceDn, "nope", Cancel));
         Assert.Equal(LdapException.InvalidCredentials, e.ResultCode);
     }
 
@@ -65,7 +67,7 @@ public class NovellClientTests : IDisposable
     [InlineData("newbie@corp.example.com", "newbie-secret", "data 773")]
     [InlineData("both@corp.example.com", "both-secret", "data 533")] // disabled wins, in whichever order the flags were set
     [InlineData("both2@corp.example.com", "both-secret", "data 533")]
-    public void Active_directory_bind_failures_carry_the_sub_code(string name, string password, string expected)
+    public async Task Active_directory_bind_failures_carry_the_sub_code(string name, string password, string expected)
     {
         using var server = LdapTestServer.Create()
             .AsActiveDirectory()
@@ -80,59 +82,59 @@ public class NovellClientTests : IDisposable
             .WithUser("both2", "both-secret", u => u.PasswordExpired().Disabled())
             .Start();
         using var connection = new LdapConnection();
-        connection.Connect(server.Host, server.Port);
-        var e = Assert.Throws<LdapException>(() => connection.Bind(name, password));
+        await connection.ConnectAsync(server.Host, server.Port, Cancel);
+        var e = await Assert.ThrowsAsync<LdapException>(() => connection.BindAsync(name, password, Cancel));
         Assert.Equal(LdapException.InvalidCredentials, e.ResultCode);
         Assert.Contains(expected, e.LdapErrorMessage);
     }
 
     [Fact]
-    public void Add_modify_rename_delete()
+    public async Task Add_modify_rename_delete()
     {
         using var connection = new LdapConnection();
-        connection.Connect(_server.Host, _server.Port);
-        connection.Bind(AliceDn, "alice-secret");
+        await connection.ConnectAsync(_server.Host, _server.Port, Cancel);
+        await connection.BindAsync(AliceDn, "alice-secret", Cancel);
 
         const string carol = "uid=carol,ou=users,dc=example,dc=com";
-        connection.Add(new LdapEntry(carol, new LdapAttributeSet
+        await connection.AddAsync(new LdapEntry(carol, new LdapAttributeSet
         {
             new LdapAttribute("objectClass", new[] { "top", "person", "inetOrgPerson" }),
             new LdapAttribute("cn", "Carol"),
             new LdapAttribute("sn", "Example"),
-        }));
-        connection.Modify(carol, new LdapModification(LdapModification.Add, new LdapAttribute("mail", "carol@example.com")));
-        connection.Modify(carol, new LdapModification(LdapModification.Replace, new LdapAttribute("sn", "Renamed")));
-        Assert.Equal("carol@example.com", Assert.Single(SearchAll(connection, "(sn=Renamed)", "mail")).GetAttribute("mail").StringValue);
+        }), Cancel);
+        await connection.ModifyAsync(carol, new LdapModification(LdapModification.Add, new LdapAttribute("mail", "carol@example.com")), Cancel);
+        await connection.ModifyAsync(carol, new LdapModification(LdapModification.Replace, new LdapAttribute("sn", "Renamed")), Cancel);
+        Assert.Equal("carol@example.com", Assert.Single(await SearchAllAsync(connection, "(sn=Renamed)", "mail")).Get("mail").StringValue);
 
-        connection.Rename(carol, "uid=caroline", true);
-        Assert.Single(SearchAll(connection, "(uid=caroline)"));
-        Assert.Empty(SearchAll(connection, "(uid=carol)"));
+        await connection.RenameAsync(carol, "uid=caroline", true, Cancel);
+        Assert.Single(await SearchAllAsync(connection, "(uid=caroline)"));
+        Assert.Empty(await SearchAllAsync(connection, "(uid=carol)"));
 
-        connection.Delete("uid=caroline,ou=users,dc=example,dc=com");
-        Assert.Empty(SearchAll(connection, "(uid=caroline)"));
+        await connection.DeleteAsync("uid=caroline,ou=users,dc=example,dc=com", Cancel);
+        Assert.Empty(await SearchAllAsync(connection, "(uid=caroline)"));
 
-        var e = Assert.Throws<LdapException>(() => connection.Delete("ou=users,dc=example,dc=com"));
+        var e = await Assert.ThrowsAsync<LdapException>(() => connection.DeleteAsync("ou=users,dc=example,dc=com", Cancel));
         Assert.Equal(LdapException.NotAllowedOnNonleaf, e.ResultCode);
     }
 
     [Fact]
-    public void Ldaps()
+    public async Task Ldaps()
     {
         using var connection = new LdapConnection(TrustingOnlyTheServerCertificate().UseSsl());
-        connection.Connect(_server.Host, _server.LdapsPort!.Value);
-        connection.Bind(AliceDn, "alice-secret");
-        Assert.Single(SearchAll(connection, "(uid=bob)"));
+        await connection.ConnectAsync(_server.Host, _server.LdapsPort!.Value, Cancel);
+        await connection.BindAsync(AliceDn, "alice-secret", Cancel);
+        Assert.Single(await SearchAllAsync(connection, "(uid=bob)"));
         Assert.Contains(_server.Requests, r => r.IsTls && r.Request is Protocol.SearchRequest);
     }
 
     [Fact]
-    public void StartTls()
+    public async Task StartTls()
     {
         using var connection = new LdapConnection(TrustingOnlyTheServerCertificate());
-        connection.Connect(_server.Host, _server.Port);
-        connection.StartTls();
-        connection.Bind(AliceDn, "alice-secret");
-        Assert.Single(SearchAll(connection, "(uid=bob)"));
+        await connection.ConnectAsync(_server.Host, _server.Port, Cancel);
+        await connection.StartTlsAsync(Cancel);
+        await connection.BindAsync(AliceDn, "alice-secret", Cancel);
+        Assert.Single(await SearchAllAsync(connection, "(uid=bob)"));
         var bind = _server.Requests.Single(r => r.Request is Protocol.BindRequest);
         Assert.True(bind.IsTls);
     }

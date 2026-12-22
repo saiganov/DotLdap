@@ -85,7 +85,7 @@ public class LoginTests(LdapFixture ldap) : IClassFixture<LdapFixture> { /* ldap
   a domain controller does. The name is the user's `uid` or a DN, with `u:` or `dn:` in front or not. (Which
   forms a real server takes depends on how it maps SASL names to entries.) An authorization
   identity has to name the same user. TLS is not required. With Novell.Directory.Ldap:
-  `connection.Bind(new SaslPlainRequest("alice", "alice-secret"))` (namespace `Novell.Directory.Ldap.Sasl`). That
+  `await connection.BindAsync(new SaslPlainRequest("alice", "alice-secret"))` (namespace `Novell.Directory.Ldap.Sasl`). That
   client reports every failed SASL bind as `Other` (80); what the server answered (`invalidCredentials`, or
   `authMethodNotSupported` in the AD flavour) is in `server.Requests`, where the bind reads
   `#1 Bind alice SASL PLAIN => Success` (`#1` is the connection) and the requests after it carry the DN in `BoundDn`
@@ -265,27 +265,27 @@ Time to the first green test: from the moment the OS starts a fresh process to a
 
 | | Time |
 |---|---:|
-| DotLdap.Testing | 0.14 s |
-| OpenLDAP started by Testcontainers (`bitnamilegacy/openldap:2.6.10-debian-12-r1`) | 4.9 s |
+| DotLdap.Testing | 0.23 s |
+| OpenLDAP started by Testcontainers (`bitnamilegacy/openldap:2.6.10-debian-12-r1`) | 5.3 s |
 
 After that, a test that builds its own server costs a few milliseconds, most of it the client connecting and disconnecting:
 
 | Benchmark (through Novell.Directory.Ldap over TCP) | Mean | Allocated |
 |---|---:|---:|
-| New server, connect, bind, search, dispose | 6.1 ms | 178 KB |
-| The same in the Active Directory flavour, bind by UPN | 6.3 ms | 222 KB |
-| Bind | 0.18 ms | 74 KB |
-| Compare | 0.51 ms | 72 KB |
-| Add and delete an entry | 2.4 ms | 198 KB |
-| Search one user by `uid` among 10,000 | 2.4 ms | 2.7 MB |
-| Search 1,000 of 10,000 users by `memberOf` | 71 ms | 126 MB |
-| Seed 100 users with `AddUser` (in process, no client) | 0.46 ms | 1.1 MB |
-| Seed 10,000 users with `AddUser` | 120 ms | 105 MB |
-| Seed 10,000 users from LDIF | 164 ms | 119 MB |
+| New server, connect, bind, search, dispose | 9.3 ms | 368 KB |
+| The same in the Active Directory flavour, bind by UPN | 9.5 ms | 411 KB |
+| Bind | 0.8 ms | 108 KB |
+| Compare | 1.2 ms | 109 KB |
+| Add and delete an entry | 8.1 ms | 299 KB |
+| Search one user by `uid` among 10,000 | 6.0 ms | 2.1 MB |
+| Search 1,000 of 10,000 users by `memberOf` | 130 ms | 122 MB |
+| Seed 100 users with `AddUser` (in process, no client) | 0.75 ms | 1.1 MB |
+| Seed 10,000 users with `AddUser` | 69 ms | 107 MB |
+| Seed 10,000 users from LDIF | 83 ms | 121 MB |
 
 A search looks at every entry: there are no indexes, which is right for the few hundred entries a test usually has. A filter on `memberOf` computes the attribute for each entry it looks at, which is what makes the last search slow with 10,000 users.
 
-Measured on 4 cores of an Intel Xeon at 2.7 GHz, Ubuntu 24.04, .NET 10.0.15, BenchmarkDotNet 0.15.8, Novell.Directory.Ldap 3.6.0 as the client (managed, so no native library is measured along with the server), Docker 29. The benchmarks are in `benchmarks/DotLdap.Testing.Benchmarks` and run by hand, not in CI:
+Measured on 4 cores of an Intel Xeon at 2.1 GHz (a shared cloud machine, so expect the times to vary by a third), Ubuntu 24.04, .NET 10.0.16, BenchmarkDotNet 0.15.8 with 15 iterations of 250 ms, Novell.Directory.Ldap 4.1.0 as the client (managed, so no native library is measured along with the server), Docker 29. The client is a good part of the small figures: with its version 3.6.0 on the same machine a bind took 0.39 ms and 68 KB, a compare 0.84 ms and 67 KB, and the first line 7.7 ms and 198 KB. The benchmarks are in `benchmarks/DotLdap.Testing.Benchmarks` and run by hand, not in CI:
 
 ```bash
 dotnet run -c Release --project benchmarks/DotLdap.Testing.Benchmarks -- --filter '*'   # BenchmarkDotNet

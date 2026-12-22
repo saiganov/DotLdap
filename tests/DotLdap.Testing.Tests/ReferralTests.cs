@@ -549,7 +549,7 @@ public class ReferralTests
     // ---- followed for real -----------------------------------------------------------------------------------
 
     [Fact]
-    public void A_client_that_follows_referrals_ends_up_at_a_second_test_server()
+    public async Task A_client_that_follows_referrals_ends_up_at_a_second_test_server()
     {
         using var partners = LdapTestServer.Create().WithBaseDn("dc=partners,dc=net")
             .WithUser("bob", "bob-secret")
@@ -561,24 +561,24 @@ public class ReferralTests
             .Start();
 
         using var connection = new Novell.Directory.Ldap.LdapConnection();
-        connection.Connect(server.Host, server.Port);
-        connection.Bind(Admin, "admin-secret");
+        await connection.ConnectAsync(server.Host, server.Port, TestContext.Current.CancellationToken);
+        await connection.BindAsync(Admin, "admin-secret", TestContext.Current.CancellationToken);
         var constraints = connection.SearchConstraints;
         constraints.ReferralFollowing = true;
 
         // a search of the whole tree continues on the other server
         var found = new List<string>();
-        var results = connection.Search(Base, Novell.Directory.Ldap.LdapConnection.ScopeSub, "(uid=*)", ["uid"], false, constraints);
-        while (results.HasMore()) found.Add(results.Next().Dn);
+        var results = await connection.SearchAsync(Base, Novell.Directory.Ldap.LdapConnection.ScopeSub, "(uid=*)", ["uid"], false, constraints, TestContext.Current.CancellationToken);
+        await foreach (var entry in results.WithCancellation(TestContext.Current.CancellationToken)) found.Add(entry.Dn);
         Assert.Equal(
             [Admin, "uid=alice,ou=users," + Base, "uid=bob,ou=users,dc=partners,dc=net", "uid=carol,ou=users,dc=partners,dc=net"],
             found.Order(StringComparer.Ordinal));
 
         // and a search that starts behind the referral entry is done there, under the name the entry has there
-        results = connection.Search("uid=bob," + Partners, Novell.Directory.Ldap.LdapConnection.ScopeBase, "(objectClass=*)", ["uid"], false, constraints);
-        Assert.True(results.HasMore());
-        Assert.Equal("uid=bob,ou=users,dc=partners,dc=net", results.Next().Dn);
-        Assert.False(results.HasMore()); // the search is recorded when it is done, not with its first entry
+        results = await connection.SearchAsync("uid=bob," + Partners, Novell.Directory.Ldap.LdapConnection.ScopeBase, "(objectClass=*)", ["uid"], false, constraints, TestContext.Current.CancellationToken);
+        Assert.True(await results.HasMoreAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("uid=bob,ou=users,dc=partners,dc=net", (await results.NextAsync(TestContext.Current.CancellationToken)).Dn);
+        Assert.False(await results.HasMoreAsync(TestContext.Current.CancellationToken)); // the search is recorded when it is done, not with its first entry
 
         Assert.Contains(partners.Requests, r => r.Request is Protocol.SearchRequest { BaseDn: "uid=bob,ou=users,dc=partners,dc=net" });
     }

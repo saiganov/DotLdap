@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Novell.Directory.Ldap;
@@ -40,12 +41,12 @@ public sealed record DomainSettings(string Host, int Port, string BaseDn, string
 public sealed partial class AccountService(DomainSettings settings)
 {
     /// <summary>Logs a user in. The reason for a refusal is the data code in the domain controller's message.</summary>
-    public LoginResult LogIn(string user, string password)
+    public async Task<LoginResult> LogInAsync(string user, string password, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrEmpty(password)) return LoginResult.Refused;
         try
         {
-            using var connection = Connect(user, password);
+            using var connection = await ConnectAsync(user, password, cancellationToken);
             return LoginResult.Success;
         }
         catch (LdapException e) when (e.ResultCode == LdapException.InvalidCredentials)
@@ -73,14 +74,14 @@ public sealed partial class AccountService(DomainSettings settings)
     /// LDAP_MATCHING_RULE_IN_CHAIN rule instead of walking memberOf by hand. Like Active Directory itself it
     /// leaves out the primary group (Domain Users), which no member attribute lists.
     /// </summary>
-    public IReadOnlyList<string> GroupsOf(string samAccountName)
+    public async Task<IReadOnlyList<string>> GroupsOfAsync(string samAccountName, CancellationToken cancellationToken = default)
     {
-        using var connection = Connect(settings.ServiceUser, settings.ServicePassword);
-        var user = FindUser(connection, samAccountName) ?? throw new InvalidOperationException($"No user {samAccountName}.");
-        var groups = connection.Search(settings.BaseDn, LdapConnection.ScopeSub,
-            $"(&(objectClass=group)(member:1.2.840.113556.1.4.1941:={EscapeFilter(user)}))", ["cn"], false);
+        using var connection = await ConnectAsync(settings.ServiceUser, settings.ServicePassword, cancellationToken);
+        var user = await FindUserAsync(connection, samAccountName, cancellationToken) ?? throw new InvalidOperationException($"No user {samAccountName}.");
+        var groups = await connection.SearchAsync(settings.BaseDn, LdapConnection.ScopeSub,
+            $"(&(objectClass=group)(member:1.2.840.113556.1.4.1941:={EscapeFilter(user)}))", ["cn"], false, cancellationToken);
         var names = new List<string>();
-        foreach (var entry in Entries(groups)) names.Add(entry.GetAttribute("cn").StringValue);
+        await foreach (var entry in EntriesAsync(groups, cancellationToken)) names.Add(entry.Get("cn").StringValue);
         return names.Order(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
@@ -88,38 +89,40 @@ public sealed partial class AccountService(DomainSettings settings)
     /// Sets a new password as an administrator would: unicodePwd, replaced with the password in quotes as UTF-16.
     /// The user must change it at the next login when <paramref name="mustChange"/> is true.
     /// </summary>
-    public void ResetPassword(string samAccountName, string newPassword, bool mustChange)
+    public async Task ResetPasswordAsync(string samAccountName, string newPassword, bool mustChange, CancellationToken cancellationToken = default)
     {
-        using var connection = Connect(settings.ServiceUser, settings.ServicePassword);
-        var user = FindUser(connection, samAccountName) ?? throw new InvalidOperationException($"No user {samAccountName}.");
-        connection.Modify(user,
+        using var connection = await ConnectAsync(settings.ServiceUser, settings.ServicePassword, cancellationToken);
+        var user = await FindUserAsync(connection, samAccountName, cancellationToken) ?? throw new InvalidOperationException($"No user {samAccountName}.");
+        await connection.ModifyAsync(user,
         [
             new LdapModification(LdapModification.Replace, new LdapAttribute("unicodePwd", Encoding.Unicode.GetBytes($"\"{newPassword}\""))),
             new LdapModification(LdapModification.Replace, new LdapAttribute("pwdLastSet", mustChange ? "0" : "-1")),
-        ]);
+        ], cancellationToken);
     }
 
-    private string? FindUser(LdapConnection connection, string samAccountName)
+    private async Task<string?> FindUserAsync(LdapConnection connection, string samAccountName, CancellationToken cancellationToken)
     {
-        var results = connection.Search(settings.BaseDn, LdapConnection.ScopeSub,
-            $"(&(objectCategory=person)(sAMAccountName={EscapeFilter(samAccountName)}))", ["distinguishedName"], false);
-        var found = Entries(results).Select(e => e.Dn).ToList();
+        var results = await connection.SearchAsync(settings.BaseDn, LdapConnection.ScopeSub,
+            $"(&(objectCategory=person)(sAMAccountName={EscapeFilter(samAccountName)}))", ["distinguishedName"], false, cancellationToken);
+        var found = new List<string>();
+        await foreach (var entry in EntriesAsync(results, cancellationToken)) found.Add(entry.Dn);
         return found.Count == 1 ? found[0] : null;
     }
 
     /// <summary>
     /// The entries of a search, without its continuation references: a subtree search from the domain root of a real
     /// domain controller also returns references to DomainDnsZones, ForestDnsZones and Configuration, which Novell
-    /// reports as an LdapReferralException from Next() when it does not follow referrals.
+    /// reports as an LdapReferralException from NextAsync() when it does not follow referrals. Reading the results with
+    /// <c>await foreach</c> would end at the first of them, so this asks for one result at a time.
     /// </summary>
-    private static IEnumerable<LdapEntry> Entries(ILdapSearchResults results)
+    private static async IAsyncEnumerable<LdapEntry> EntriesAsync(ILdapSearchResults results, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        while (results.HasMore())
+        while (await results.HasMoreAsync(cancellationToken))
         {
             LdapEntry entry;
             try
             {
-                entry = results.Next();
+                entry = await results.NextAsync(cancellationToken);
             }
             catch (LdapReferralException)
             {
@@ -129,15 +132,15 @@ public sealed partial class AccountService(DomainSettings settings)
         }
     }
 
-    private LdapConnection Connect(string user, string password)
+    private async Task<LdapConnection> ConnectAsync(string user, string password, CancellationToken cancellationToken)
     {
         var options = new LdapConnectionOptions().UseSsl();
         if (settings.ValidateCertificate is { } validate) options = options.ConfigureRemoteCertificateValidationCallback(validate);
         var connection = new LdapConnection(options) { ConnectionTimeout = 10_000 };
         try
         {
-            connection.Connect(settings.Host, settings.Port);
-            connection.Bind(user, password);
+            await connection.ConnectAsync(settings.Host, settings.Port, cancellationToken);
+            await connection.BindAsync(user, password, cancellationToken);
             return connection;
         }
         catch
