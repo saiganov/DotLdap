@@ -41,18 +41,16 @@ internal sealed class FilterEvaluator(InMemoryDirectory directory, IReadOnlySet<
         {
             case LdapFilter.And and:
                 bool? all = true;
-                foreach (var part in and.Filters)
+                foreach (var result in and.Filters.Select(part => Evaluate(part, entry)))
                 {
-                    var result = Evaluate(part, entry);
                     if (result == false) return false;
                     if (result is null) all = null;
                 }
                 return all;
             case LdapFilter.Or or:
                 bool? any = false;
-                foreach (var part in or.Filters)
+                foreach (var result in or.Filters.Select(part => Evaluate(part, entry)))
                 {
-                    var result = Evaluate(part, entry);
                     if (result == true) return true;
                     if (result is null) any = null;
                 }

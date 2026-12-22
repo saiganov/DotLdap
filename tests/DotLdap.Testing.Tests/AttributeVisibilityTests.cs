@@ -323,9 +323,8 @@ public class AttributeVisibilityTests
             return ((SearchResponse)connection.SendRequest(new SearchRequest("CN=svc,CN=Users,DC=corp,DC=example,DC=com", "(objectClass=*)",
                 SearchScope.Base, "*", "tokenGroups"))).Entries[0];
         }
-        foreach (var login in new[] { "svc@corp.example.com", "CORP\\svc" })
+        foreach (var seen in new[] { "svc@corp.example.com", "CORP\\svc" }.Select(login => Svc(login, "svc-secret").Attributes))
         {
-            var seen = Svc(login, "svc-secret").Attributes;
             Assert.False(seen.Contains("objectGUID"));
             Assert.False(seen.Contains("tokenGroups"));
             Assert.True(seen.Contains("objectSid"));
