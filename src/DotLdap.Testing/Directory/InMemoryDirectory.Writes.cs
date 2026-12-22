@@ -66,6 +66,8 @@ public sealed partial class InMemoryDirectory
                 if (CheckSingleValue(attribute.Name, attribute.Values.Count) is { } tooMany) return tooMany;
             }
 
+            if (CheckEntryUuid(stored) is { } badUuid) return badUuid;
+
             if (Layout.IsActiveDirectory)
             {
                 if (stored.Has("unicodePwd"))
@@ -123,6 +125,7 @@ public sealed partial class InMemoryDirectory
 
                 if (_virtual.Any(p => p.AttributeName.Equals(name, StringComparison.OrdinalIgnoreCase)) && !work.Has(name))
                     return Computed(name);
+                if (IsGeneratedEntryUuid(name)) return EntryUuidIsFixed();
 
                 if (Layout.IsActiveDirectory && name.Equals("unicodePwd", StringComparison.OrdinalIgnoreCase))
                 {
@@ -247,6 +250,7 @@ public sealed partial class InMemoryDirectory
             if (!DistinguishedName.TryParse(newRdnText, out var parsed) || parsed.Rdns.Count != 1)
                 return new LdapResult(ResultCode.InvalidDnSyntax, $"Invalid new RDN '{newRdnText}'.");
             var newRdn = parsed.Leaf!;
+            if (ChangesEntryUuid(entry, newRdn)) return EntryUuidIsFixed();
 
             var parent = dn.Parent!;
             if (newSuperior is not null)
@@ -303,6 +307,7 @@ public sealed partial class InMemoryDirectory
                     {
                         foreach (var (type, value) in dn.Leaf!.Components)
                         {
+                            if (IsGeneratedEntryUuid(type)) continue; // an entry named by its entryUUID keeps it under another name
                             var kept = renamed.GetValues(type).Where(v => !FilterEvaluator.ValueEquals(type, v, Utf8.Bytes(value))).ToArray();
                             renamed.SetBinary(StoredName(renamed, type), kept);
                         }

@@ -6,6 +6,7 @@ First preview: the public API may still change before 1.0.
 - Two flavours: generic (OpenLDAP-like: `uid=...,ou=users`, `groupOfNames`, operational `memberOf`) and Active Directory (`CN=...,CN=Users`, `sAMAccountName`, `userPrincipalName`, `objectGUID`, `objectSid`, bind by UPN or `DOMAIN\user`, `data 52e`-style error texts, account states, nested-group and bitwise matching rules, `tokenGroups`, ranged retrieval, `unicodePwd`).
 - Controls: simple paged results, server-side sorting, ManageDsaIT (generic), domain scope (AD).
 - Test data from code (`WithUser`, `WithGroup`, `WithEntry`), LDIF and JSON; passwords in clear text or `{MD5}`, `{SHA}`, `{SSHA}` and SHA-2 hashes. Read-only users, optional schema checks, referral entries and a default referral.
+- Generated `entryUUID` for the generic flavour (`WithEntryUuids()`, off by default) that survives changes and renames, and attributes hidden from a client by its bind DN (`WithHiddenAttributes`, `WithAttributesHiddenFromAnonymous`).
 - Test hooks: a request log (`Requests`, `LastAnswer`, `Last<T>()`), interceptors and fault injection (`Intercept`, `FailWith<T>`), `ProtocolErrors` and `InternalErrors`, the directory changeable while the server runs, `LdapServerFixture` for a shared server.
 - A published schema, so that ADSI (`DirectoryEntry`, `DirectorySearcher`) types values as with a real domain controller.
 - The library targets net8.0 and has no package dependencies.

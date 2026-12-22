@@ -9,7 +9,9 @@ namespace DotLdap.Testing;
 /// DN-valued attributes compare as DNs, a few binary attributes compare byte for byte, everything else is a
 /// case-insensitive string (numeric when both sides are numbers, for ordering).
 /// </summary>
-internal sealed class FilterEvaluator(InMemoryDirectory directory)
+/// <param name="directory">Computes the attributes that are not stored.</param>
+/// <param name="hidden">Attributes the client may not see, or null.</param>
+internal sealed class FilterEvaluator(InMemoryDirectory directory, IReadOnlySet<string>? hidden = null)
 {
     public const string MatchingRuleInChain = "1.2.840.113556.1.4.1941";
     public const string MatchingRuleBitAnd = "1.2.840.113556.1.4.803";
@@ -27,11 +29,57 @@ internal sealed class FilterEvaluator(InMemoryDirectory directory)
         "userPassword", "objectGUID", "objectSid", "jpegPhoto", "thumbnailPhoto", "userCertificate",
     };
 
-    public bool Matches(LdapFilter filter, Entry entry) => filter switch
+    public bool Matches(LdapFilter filter, Entry entry) => Evaluate(filter, entry) == true;
+
+    /// <summary>
+    /// Null is "undefined" (RFC 4511 §4.5.1.7): what an assertion about a hidden attribute comes to. Negating it
+    /// gives undefined again, so neither (x=1) nor (!(x=1)) tells the client anything about x.
+    /// </summary>
+    private bool? Evaluate(LdapFilter filter, Entry entry)
     {
-        LdapFilter.And and => and.Filters.All(f => Matches(f, entry)),
-        LdapFilter.Or or => or.Filters.Any(f => Matches(f, entry)),
-        LdapFilter.Not not => !Matches(not.Filter, entry),
+        switch (filter)
+        {
+            case LdapFilter.And and:
+                bool? all = true;
+                foreach (var part in and.Filters)
+                {
+                    var result = Evaluate(part, entry);
+                    if (result == false) return false;
+                    if (result is null) all = null;
+                }
+                return all;
+            case LdapFilter.Or or:
+                bool? any = false;
+                foreach (var part in or.Filters)
+                {
+                    var result = Evaluate(part, entry);
+                    if (result == true) return true;
+                    if (result is null) any = null;
+                }
+                return any;
+            case LdapFilter.Not not:
+                return !Evaluate(not.Filter, entry);
+            default:
+                return hidden is not null && AssertedAttribute(filter) is { } name && IsHidden(name) ? null : Asserts(filter, entry);
+        }
+    }
+
+    private bool IsHidden(string attribute) => hidden?.Contains(StripOptions(attribute)) == true;
+
+    private static string? AssertedAttribute(LdapFilter filter) => filter switch
+    {
+        LdapFilter.Present present => present.Attribute,
+        LdapFilter.Equality eq => eq.Attribute,
+        LdapFilter.Approx approx => approx.Attribute,
+        LdapFilter.GreaterOrEqual ge => ge.Attribute,
+        LdapFilter.LessOrEqual le => le.Attribute,
+        LdapFilter.Substrings sub => sub.Attribute,
+        LdapFilter.Extensible ext => ext.Attribute,
+        _ => null,
+    };
+
+    private bool Asserts(LdapFilter filter, Entry entry) => filter switch
+    {
         LdapFilter.Present present => Values(entry, present.Attribute).Count > 0,
         LdapFilter.Equality eq => Values(entry, eq.Attribute).Any(v => AssertionMatches(eq.Attribute, v, eq.Value)),
         LdapFilter.Approx approx => Values(entry, approx.Attribute).Any(v => AssertionMatches(approx.Attribute, v, approx.Value)),
@@ -151,10 +199,11 @@ internal sealed class FilterEvaluator(InMemoryDirectory directory)
             ? (_, v) => Utf8.String(v) == Utf8.String(filter.Value)
             : (name, v) => AssertionMatches(name, v, filter.Value);
 
-        var names = filter.Attribute is not null ? [filter.Attribute] : directory.AttributeNames(entry).ToArray();
+        var names = filter.Attribute is not null ? [filter.Attribute] : directory.AttributeNames(entry).Where(name => !IsHidden(name)).ToArray();
         if (names.Any(name => Values(entry, name).Any(v => equals(name, v)))) return true;
 
         // ":dn" also matches against the components of the entry's DN, e.g. (ou:dn:=people)
+        // The DN itself is no secret: a client that finds the entry sees it.
         return filter.DnAttributes && entry.Dn.Rdns.SelectMany(r => r.Components).Any(c =>
             (filter.Attribute is null || c.Type.Equals(StripOptions(filter.Attribute), StringComparison.OrdinalIgnoreCase))
             && equals(c.Type, Utf8.Bytes(c.Value)));

@@ -110,6 +110,8 @@ public class LoginTests(LdapFixture ldap) : IClassFixture<LdapFixture> { /* ldap
   (INSUFF_ACCESS_RIGHTS)`), so a test can see what the application does when its account lacks the right.
   They bind, search and compare like everyone else and may change a password they know: Password Modify with the
   old password, in the AD flavour deleting the old `unicodePwd` and adding the new one
+- Generated `entryUUID` in the generic flavour, off by default (`WithEntryUuids()`), and attributes hidden from a client by
+  the DN it is bound as (`WithHiddenAttributes`), in both flavours; see "entryUUID and hidden attributes" below
 - Root DSE, Compare, WhoAmI, StartTLS, LDAPS
 - AD matching rules: in-chain (`1.2.840.113556.1.4.1941`), bitwise AND/OR
 - AD account states in bind errors: `data 525` (no such user), `52e` (wrong password), `533` (disabled),
@@ -225,9 +227,60 @@ using var ldap = LdapTestServer.Create()
   as a name behind a referral entry fails with `invalidCredentials`, whether or not an entry has that name.
 - `new LdapResult(ResultCode.Referral, Referrals: [...])` from an interceptor sends a client away by hand.
 
+## entryUUID and hidden attributes
+
+For code that recognises people by `entryUUID` after a rename, and has to cope with a service account that may not
+read it:
+
+```csharp
+using var ldap = LdapTestServer.Create()
+    .WithEntryUuids()                                                  // every entry gets one, as in OpenLDAP
+    .WithHiddenAttributes("cn=svc,dc=example,dc=com", "entryUUID")     // this account does not see it
+    .WithEntry("cn=svc,dc=example,dc=com", e => e
+        .Set("objectClass", "applicationProcess", "simpleSecurityObject").Set("cn", "svc").Set("userPassword", "svc-secret"))
+    .WithUser("admin", "admin-secret")
+    .WithUser("alice", "alice-secret")
+    .Start();
+// bound as uid=admin,ou=users,... a search for alice with the attribute entryUUID returns it;
+// bound as cn=svc,... the same search returns the same DN without it
+```
+
+The two are independent of each other, and every server has its own settings.
+
+**`WithEntryUuids()`** (or `server.Directory.GenerateEntryUuids = true`), generic flavour only:
+
+- Every entry gets a random UUID, whether it comes from code, LDIF, JSON or an Add request, the containers the
+  server creates by itself included. It stays the same through Modify, ModifyDN and `Directory.Move`. An entry
+  added again under the DN of a deleted one gets a new value.
+- An `entryUUID` the test data or an Add request brings is kept as it is written. It has to be one UUID in the
+  usual form (`1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b`): anything else is an `ArgumentException` in test code and
+  `invalidAttributeSyntax` or `constraintViolation` for a client. That two entries bring the same value is not checked.
+  An entry named by an `entryUUID` has the one in its name. The option and a computed attribute of that name exclude each other.
+- A client that tries to modify it gets `constraintViolation`, as from OpenLDAP. Test code can change it with `Directory.Update`.
+- It is operational: ask for it by name or with `+`; `*` and a search without an attribute list do not return it.
+- Without the option nothing is generated or checked, and `entryUUID` is an attribute like any other to a client
+  that writes it. The AD flavour refuses the option: its objects have `objectGUID`.
+
+**`WithHiddenAttributes(nameOrDn, attributes)`**, **`WithAttributesHiddenFromAnonymous(attributes)`** (or
+`server.Directory.SetHiddenAttributes(dn, attributes)` in the middle of a test, with null for anonymous clients):
+
+- A client bound as that DN finds the same entries and gets the same attributes, except the hidden ones, whether it
+  asks by name in any case, with `*` or with `+`. A filter on a hidden attribute matches nothing, and neither does its
+  negation; a Compare ends with `insufficientAccessRights`; sorting treats the attribute as missing. OpenLDAP does the same for
+  an attribute its access rules withhold.
+- A client no rule names sees everything, as before. That goes for anonymous clients too: once
+  `AllowAnonymousSearch()` lets them search, they need `WithAttributesHiddenFromAnonymous` to be kept from something.
+- The rule goes by who is bound on the connection now, so another bind changes what it sees. It is kept by DN: the user
+  need not exist yet, and a renamed user leaves the rule behind.
+- A second call for the same client replaces the list. Only reading is affected; for writing see read-only users above.
+  A client that may write can therefore still learn a hidden value from the answer to a Modify ("value already exists").
+- Most searches filter on `objectClass`: hide that, and `(objectClass=*)` finds nothing. Hiding `ref` does not hide
+  where a referral entry sends clients. In the AD flavour, a hidden `objectGUID` or `objectSid` does not work as a search base
+  (`<GUID=…>`) either; whether a domain controller goes that far is not checked.
+
 ## What does not exist yet
 
-SASL other than PLAIN, NTLM, object class rules (which attributes a class requires or allows), access control beyond read-only users (every bound user reads everything, and writes everything unless marked read-only). Where the server knowingly differs from OpenLDAP or a domain controller is listed in [KNOWN_DIFFERENCES.md](KNOWN_DIFFERENCES.md).
+SASL other than PLAIN, NTLM, object class rules (which attributes a class requires or allows), access control beyond read-only users and hidden attributes (every bound user reads everything that is not hidden from them, and writes everything unless marked read-only). Where the server knowingly differs from OpenLDAP or a domain controller is listed in [KNOWN_DIFFERENCES.md](KNOWN_DIFFERENCES.md).
 
 ## Samples
 

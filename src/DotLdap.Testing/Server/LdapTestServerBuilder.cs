@@ -11,6 +11,7 @@ public sealed class LdapTestServerBuilder
     private DirectoryFlavor _flavor;
     private string? _usersContainer;
     private string? _groupsContainer;
+    private bool _generateEntryUuids;
     private readonly LdapTestServerOptions _options = new();
     private readonly List<Action<InMemoryDirectory>> _seed = [];
 
@@ -167,6 +168,50 @@ public sealed class LdapTestServerBuilder
     /// </summary>
     public LdapTestServerBuilder WithSchemaChecks(bool enable = true) => Configure(d => d.SchemaChecks = enable);
 
+    /// <summary>
+    /// Gives every entry an <c>entryUUID</c>, as OpenLDAP does, unless the test data brings one. Off by default;
+    /// generic flavour only. It covers all the data, wherever in the chain it is called. See
+    /// <see cref="InMemoryDirectory.GenerateEntryUuids"/>.
+    /// </summary>
+    /// <param name="enable">False to turn it off again.</param>
+    /// <returns>This builder, for chaining.</returns>
+    public LdapTestServerBuilder WithEntryUuids(bool enable = true)
+    {
+        _generateEntryUuids = enable;
+        return this;
+    }
+
+    /// <summary>
+    /// Hides attributes from clients bound as this user; everyone else sees them as before. For instance
+    /// <c>WithHiddenAttributes("cn=svc,dc=example,dc=com", "entryUUID")</c>. See
+    /// <see cref="InMemoryDirectory.SetHiddenAttributes"/>.
+    /// </summary>
+    /// <param name="nameOrDn">A full DN or the login name <see cref="WithUser"/> would use. The user may be added later, so a name nobody has is no error. A user outside the users container needs the DN.</param>
+    /// <param name="attributes">The attributes to hide; they replace those of an earlier call for the same user.</param>
+    /// <returns>This builder, for chaining.</returns>
+    /// <exception cref="ArgumentException">From <see cref="Start"/>: a name such as <c>user@domain</c> or <c>DOMAIN\user</c> in the Active Directory flavour, or what is no attribute name.</exception>
+    public LdapTestServerBuilder WithHiddenAttributes(string nameOrDn, params string[] attributes)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(nameOrDn);
+        return Configure(d =>
+        {
+            var isDn = nameOrDn.Contains('=');
+            // These would become a DN no user has, and the rule would hide nothing.
+            if (!isDn && d.Layout.IsActiveDirectory && nameOrDn.AsSpan().IndexOfAny('@', '\\') >= 0)
+                throw new ArgumentException($"WithHiddenAttributes: '{nameOrDn}' is a logon name; give the user's name or DN.", nameof(nameOrDn));
+            d.SetHiddenAttributes(isDn ? DistinguishedName.Parse(nameOrDn) : d.UserDn(nameOrDn), attributes);
+        });
+    }
+
+    /// <summary>
+    /// Hides attributes from clients that have not bound. They can search only with
+    /// <see cref="AllowAnonymousSearch"/>. See <see cref="InMemoryDirectory.SetHiddenAttributes"/>.
+    /// </summary>
+    /// <param name="attributes">The attributes to hide; they replace those of an earlier call.</param>
+    /// <returns>This builder, for chaining.</returns>
+    public LdapTestServerBuilder WithAttributesHiddenFromAnonymous(params string[] attributes) =>
+        Configure(d => d.SetHiddenAttributes(null, attributes));
+
     /// <summary>Sets any of the server options, including those without a builder method of their own.</summary>
     /// <param name="configure">Changes the options.</param>
     /// <returns>This builder, for chaining.</returns>
@@ -183,7 +228,7 @@ public sealed class LdapTestServerBuilder
     public LdapTestServer Start()
     {
         var layout = new DirectoryLayout { BaseDn = _baseDn, Flavor = _flavor, UsersContainer = _usersContainer, GroupsContainer = _groupsContainer };
-        var directory = new InMemoryDirectory(layout);
+        var directory = new InMemoryDirectory(layout) { GenerateEntryUuids = _generateEntryUuids };
         var root = new Entry(layout.BaseDn)
             .Set("objectClass", layout.IsActiveDirectory ? ["top", "domain", "domainDNS"] : ["top", "domain"])
             .Set(layout.BaseDn.Leaf!.Type, layout.BaseDn.Leaf.Value);

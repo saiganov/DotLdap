@@ -9,7 +9,7 @@ Behaviour a test can rely on is pinned by the tests in `tests/DotLdap.Testing.Te
 | Behaviour | A real server | DotLdap.Testing |
 |---|---|---|
 | Authentication | Simple bind, SASL (EXTERNAL, DIGEST-MD5, GSSAPI, ...), NTLM and Kerberos on AD | Simple bind; SASL PLAIN in the generic flavour. Everything else is refused with `authMethodNotSupported`, NTLM ("Sicily") included. |
-| Access control | ACLs decide who reads and writes what | Every bound user reads everything and writes everything, except users marked read-only. `userPassword` is not returned unless `ExposeUserPassword` is on. |
+| Access control | ACLs decide who reads and writes what | Every bound user reads everything and writes everything, except users marked read-only and attributes hidden from a DN with `WithHiddenAttributes`. Those rules name one DN (or anonymous clients) and hold for the whole directory; there are none by group, subtree or entry. `userPassword` is not returned unless `ExposeUserPassword` is on. |
 | Schema | Every write is checked against the schema | Not checked by default. `WithSchemaChecks()` checks single-valued attributes and value syntaxes of the attributes the server knows; which attributes an object class requires or allows is never checked. Data loaded from code, LDIF or JSON is not checked at all. |
 | Search time limit | Honoured | Ignored: searches run on in-memory data. |
 | Approximate match `(cn~=value)` | Sound-alike or similar | Equality. |
@@ -22,6 +22,9 @@ Behaviour a test can rely on is pinned by the tests in `tests/DotLdap.Testing.Te
 
 - `memberOf` is computed from `member` and `uniqueMember` of group entries, as the memberof overlay maintains it; it
   cannot be written.
+- Entries have no `entryUUID` unless `WithEntryUuids()` is on. With it, an Add request may bring a value of its own, so
+  that a fixture can set one over the wire; OpenLDAP refuses that with `constraintViolation` ("no user modification
+  allowed"). A Modify of it is refused here too. The values are random (version 4). Compared with OpenLDAP 2.6.
 - Password Modify (RFC 3062) changes `userPassword` and stores what it is given; there is no password policy and no
   hashing of new passwords.
 - A default referral URL without a DN gets the DN that was asked for. OpenLDAP behaves the same way as far as we
