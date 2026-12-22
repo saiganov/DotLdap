@@ -498,7 +498,8 @@ public class FuzzTests
     {
         try
         {
-            var frame = LdapFrameReader.ReadAsync(new MemoryStream(input), int.MaxValue, CancellationToken.None).AsTask().GetAwaiter().GetResult();
+            using var stream = new MemoryStream(input);
+            var frame = LdapFrameReader.ReadAsync(stream, int.MaxValue, CancellationToken.None).AsTask().GetAwaiter().GetResult();
             if (frame is null || frame.Length != input.Length) return false;
             LdapDecoder.Decode(frame);
             return true;
