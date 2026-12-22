@@ -122,4 +122,26 @@ public class FuzzFindingsTests
         var whoAmI = client.Exchange(ClientEncoder.Encode(8, new ExtendedRequest(ExtendedRequest.WhoAmI, null)), Patience);
         Assert.Equal(0, whoAmI?.ResultCode);
     }
+
+    [Theory]
+    [InlineData("3080020202625004800022800000")] // seed 23
+    [InlineData("3080020202E35004800000000000")] // seed 26
+    public void Abandon_of_indefinite_length_ends_the_connection_and_is_no_decodable_request(string hex)
+    {
+        // RFC 4511 §5.1 allows only the definite form, so the server is right to hang up. An abandon has no answer, so
+        // the fuzz test, which took these bytes for a decodable request, blamed the request after it.
+        var abandon = Convert.FromHexString(hex);
+        Assert.IsType<AbandonRequest>(LdapDecoder.Decode(abandon).Request);
+        Assert.False(FuzzTests.ServerCanDecode(abandon));
+        Assert.True(FuzzTests.ServerCanDecode(ClientEncoder.Encode(1, new AbandonRequest(5))));
+
+        using var server = LdapTestServer.Create().WithUser("alice", "alice-secret").Start();
+        using var client = Bound(server);
+        Assert.True(client.Send(abandon));
+        client.WaitForClose(Patience);
+
+        Assert.Contains("Unsupported BER length encoding", Assert.Single(server.ProtocolErrors));
+        Assert.Empty(server.InternalErrors);
+        using var other = Bound(server); // the server itself keeps running
+    }
 }
