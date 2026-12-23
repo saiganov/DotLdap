@@ -335,6 +335,7 @@ After that, a test that builds its own server costs about ten milliseconds, near
 | Search 1,000 of 10,000 users by `memberOf` | 130 ms | 122 MB |
 | Seed 100 users with `AddUser` (in process, no client) | 0.75 ms | 1.1 MB |
 | Seed 10,000 users with `AddUser` | 69 ms | 107 MB |
+| Seed 10,000 users into one group with `MemberOf` | 406 ms | 294 MB |
 | Seed 10,000 users from LDIF | 83 ms | 121 MB |
 
 A search looks at every entry: there are no indexes, which is right for the few hundred entries a test usually has. A filter on `memberOf` computes the attribute for each entry it looks at, which is what makes the last search slow with 10,000 users.
