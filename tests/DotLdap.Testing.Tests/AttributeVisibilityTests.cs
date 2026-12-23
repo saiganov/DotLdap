@@ -98,20 +98,20 @@ public class AttributeVisibilityTests
     }
 
     [Fact]
-    public void Novell_sees_the_same()
+    public async Task Novell_sees_the_same()
     {
         using var server = Configured().Start();
-        Novell.Directory.Ldap.LdapEntry Read(string dn, string password)
+        async Task<Novell.Directory.Ldap.LdapEntry> ReadAsync(string dn, string password)
         {
             using var connection = new Novell.Directory.Ldap.LdapConnection();
-            connection.Connect(server.Host, server.Port);
-            connection.Bind(dn, password);
-            return connection.Read(AliceDn, ["entryUUID", "mail"]);
+            await connection.ConnectAsync(server.Host, server.Port, TestContext.Current.CancellationToken);
+            await connection.BindAsync(dn, password, TestContext.Current.CancellationToken);
+            return await connection.ReadAsync(AliceDn, ["entryUUID", "mail"], TestContext.Current.CancellationToken);
         }
 
-        var asAdmin = Read(AdminDn, "admin-secret");
-        var asService = Read(ServiceDn, "svc-secret");
-        Assert.True(Guid.TryParseExact(asAdmin.GetAttribute("entryUUID").StringValue, "D", out _));
+        var asAdmin = await ReadAsync(AdminDn, "admin-secret");
+        var asService = await ReadAsync(ServiceDn, "svc-secret");
+        Assert.True(Guid.TryParseExact(asAdmin.Get("entryUUID").StringValue, "D", out _));
         Assert.Equal(asAdmin.Dn, asService.Dn);
         Assert.Equal(["mail"], asService.GetAttributeSet().Keys);
     }
@@ -323,13 +323,13 @@ public class AttributeVisibilityTests
     }
 
     [Fact]
-    public void Sasl_plain_and_active_directory_names_lead_to_the_dn_of_the_rule()
+    public async Task Sasl_plain_and_active_directory_names_lead_to_the_dn_of_the_rule()
     {
         using var server = Configured().WithHiddenAttributes("alice", "entryUUID").Start();
         using var novell = new Novell.Directory.Ldap.LdapConnection();
-        novell.Connect(server.Host, server.Port);
-        novell.Bind(new Novell.Directory.Ldap.Sasl.SaslPlainRequest("alice", "alice-secret"));
-        Assert.Equal(["mail"], novell.Read(AliceDn, ["entryUUID", "mail"]).GetAttributeSet().Keys);
+        await novell.ConnectAsync(server.Host, server.Port, TestContext.Current.CancellationToken);
+        await novell.BindAsync(new Novell.Directory.Ldap.Sasl.SaslPlainRequest("alice", "alice-secret"), TestContext.Current.CancellationToken);
+        Assert.Equal(["mail"], (await novell.ReadAsync(AliceDn, ["entryUUID", "mail"], TestContext.Current.CancellationToken)).GetAttributeSet().Keys);
 
         using var ad = LdapTestServer.Create().AsActiveDirectory().WithBaseDn("DC=corp,DC=example,DC=com")
             .WithHiddenAttributes("svc", "objectGUID", "tokenGroups")
