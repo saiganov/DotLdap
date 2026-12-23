@@ -18,7 +18,7 @@
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
     <PackageVersion Include="System.DirectoryServices.Protocols" Version="9.0.23" />
     <PackageVersion Include="System.DirectoryServices" Version="9.0.23" />
-    <PackageVersion Include="Novell.Directory.Ldap.NETStandard" Version="3.6.0" />
+    <PackageVersion Include="Novell.Directory.Ldap.NETStandard" Version="4.1.0" />
     <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
     <PackageVersion Include="Testcontainers" Version="4.17.0" />
   </ItemGroup>

@@ -19,7 +19,7 @@ internal static class StartupComparison
         switch (args)
         {
             case ["--one", "dotldap"]:
-                OneDotLdap();
+                await OneDotLdapAsync();
                 return;
             case ["--one", "openldap"]:
                 await OneOpenLdapAsync();
@@ -57,11 +57,11 @@ internal static class StartupComparison
         return ready.Value.TotalSeconds;
     }
 
-    private static void OneDotLdap()
+    private static async Task OneDotLdapAsync()
     {
         using var server = LdapTestServer.Create().WithUser("alice", "alice-secret").Start();
-        using var connection = Client.Connect(server.Host, server.Port, "uid=alice,ou=users,dc=example,dc=com", "alice-secret");
-        if (Client.Count(connection, "dc=example,dc=com", "(uid=alice)") != 1) throw new InvalidOperationException("alice not found");
+        using var connection = await Client.ConnectAsync(server.Host, server.Port, "uid=alice,ou=users,dc=example,dc=com", "alice-secret");
+        if (await Client.CountAsync(connection, "dc=example,dc=com", "(uid=alice)") != 1) throw new InvalidOperationException("alice not found");
         Console.WriteLine(Ready);
     }
 
@@ -77,8 +77,8 @@ internal static class StartupComparison
             .WithWaitStrategy(Wait.ForUnixContainer().UntilMessageIsLogged("slapd starting"))
             .Build();
         await container.StartAsync();
-        using var connection = Client.Connect(container.Hostname, container.GetMappedPublicPort(1389), "cn=alice,ou=users,dc=example,dc=com", "alice-secret");
-        if (Client.Count(connection, "dc=example,dc=com", "(cn=alice)") != 1) throw new InvalidOperationException("alice not found");
+        using var connection = await Client.ConnectAsync(container.Hostname, container.GetMappedPublicPort(1389), "cn=alice,ou=users,dc=example,dc=com", "alice-secret");
+        if (await Client.CountAsync(connection, "dc=example,dc=com", "(cn=alice)") != 1) throw new InvalidOperationException("alice not found");
         Console.WriteLine(Ready);
     }
 }

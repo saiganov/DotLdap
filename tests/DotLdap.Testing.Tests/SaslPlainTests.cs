@@ -36,18 +36,18 @@ public class SaslPlainTests
     }
 
     [Fact]
-    public void A_managed_client_logs_in_with_SASL_PLAIN()
+    public async Task A_managed_client_logs_in_with_SASL_PLAIN()
     {
         using var server = Generic().Start();
         using var connection = new Novell.Directory.Ldap.LdapConnection();
-        connection.Connect(server.Host, server.Port);
+        await connection.ConnectAsync(server.Host, server.Port, TestContext.Current.CancellationToken);
 
-        connection.Bind(new SaslPlainRequest("alice", "alice-secret"));
+        await connection.BindAsync(new SaslPlainRequest("alice", "alice-secret"), TestContext.Current.CancellationToken);
 
         Assert.True(connection.Bound);
-        var results = connection.Search("dc=example,dc=com", Novell.Directory.Ldap.LdapConnection.ScopeSub, "(uid=bob)", ["uid"], false);
-        Assert.True(results.HasMore());
-        Assert.Equal("uid=bob,ou=users,dc=example,dc=com", results.Next().Dn);
+        var results = await connection.SearchAsync("dc=example,dc=com", Novell.Directory.Ldap.LdapConnection.ScopeSub, "(uid=bob)", ["uid"], false, TestContext.Current.CancellationToken);
+        Assert.True(await results.HasMoreAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("uid=bob,ou=users,dc=example,dc=com", (await results.NextAsync(TestContext.Current.CancellationToken)).Dn);
         var bind = Assert.IsType<BindRequest>(server.Requests.First(r => r.Request is BindRequest { SaslMechanism: "PLAIN" }).Request);
         Assert.DoesNotContain("alice-secret", bind.ToString()); // the request log does not show passwords
         Assert.Empty(server.ProtocolErrors);
@@ -55,13 +55,13 @@ public class SaslPlainTests
     }
 
     [Fact]
-    public void A_managed_client_with_a_wrong_password_is_refused()
+    public async Task A_managed_client_with_a_wrong_password_is_refused()
     {
         using var server = Generic().Start();
         using var connection = new Novell.Directory.Ldap.LdapConnection();
-        connection.Connect(server.Host, server.Port);
+        await connection.ConnectAsync(server.Host, server.Port, TestContext.Current.CancellationToken);
 
-        Assert.ThrowsAny<Novell.Directory.Ldap.LdapException>(() => connection.Bind(new SaslPlainRequest("alice", "wrong")));
+        await Assert.ThrowsAnyAsync<Novell.Directory.Ldap.LdapException>(() => connection.BindAsync(new SaslPlainRequest("alice", "wrong"), TestContext.Current.CancellationToken));
 
         // The client reports its own code for a failed SASL bind; what the server said is in its log.
         Assert.False(connection.Bound);

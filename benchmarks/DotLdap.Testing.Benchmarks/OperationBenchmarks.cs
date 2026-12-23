@@ -13,15 +13,19 @@ public class OperationBenchmarks
     private int _next;
 
     [GlobalSetup]
-    public void Setup()
+    public async Task Setup()
     {
         _server = LdapTestServer.Create().WithUser("admin", "admin-secret")
             .Configure(d =>
             {
-                for (var i = 0; i < 10_000; i++) d.AddUser($"user{i}", "secret", u => u.MemberOf(i % 10 == 0 ? "tenth" : "rest"));
+                for (var i = 0; i < 10_000; i++) d.AddUser($"user{i}", "secret");
+                // Each group at once: MemberOf on every user compares the new member with all the group has so far.
+                var tenths = Enumerable.Range(0, 10_000).ToLookup(i => i % 10 == 0, i => $"user{i}");
+                d.AddGroup("tenth", [.. tenths[true]]);
+                d.AddGroup("rest", [.. tenths[false]]);
             })
             .Start();
-        _connection = Client.Connect(_server.Host, _server.Port, "uid=admin,ou=users," + BaseDn, "admin-secret");
+        _connection = await Client.ConnectAsync(_server.Host, _server.Port, "uid=admin,ou=users," + BaseDn, "admin-secret");
     }
 
     [GlobalCleanup]
@@ -31,31 +35,29 @@ public class OperationBenchmarks
         _server.Dispose();
     }
 
-    [IterationSetup(Target = nameof(AddAndDelete))]
-    public void Next() => _next++;
-
     [Benchmark(Description = "Bind")]
-    public void Bind() => _connection.Bind("uid=user5000,ou=users," + BaseDn, "secret");
+    public Task Bind() => _connection.BindAsync("uid=user5000,ou=users," + BaseDn, "secret");
 
     [Benchmark(Description = "Search one user by uid among 10,000")]
-    public int SearchOne() => Client.Count(_connection, BaseDn, "(uid=user5000)");
+    public Task<int> SearchOne() => Client.CountAsync(_connection, BaseDn, "(uid=user5000)");
 
     [Benchmark(Description = "Search 1,000 users by memberOf")]
-    public int SearchByGroup() => Client.Count(_connection, BaseDn, "(memberOf=cn=tenth,ou=groups," + BaseDn + ")");
+    public Task<int> SearchByGroup() => Client.CountAsync(_connection, BaseDn, "(memberOf=cn=tenth,ou=groups," + BaseDn + ")");
 
     [Benchmark(Description = "Compare")]
-    public bool Compare() => _connection.Compare("uid=user5000,ou=users," + BaseDn, new LdapAttribute("uid", "user5000"));
+    public Task<bool> Compare() => _connection.CompareAsync("uid=user5000,ou=users," + BaseDn, new LdapAttribute("uid", "user5000"));
 
     [Benchmark(Description = "Add and delete an entry")]
-    public void AddAndDelete()
+    public async Task AddAndDelete()
     {
-        var dn = $"cn=new{_next},ou=users,{BaseDn}";
-        _connection.Add(new LdapEntry(dn, new LdapAttributeSet
+        var name = $"new{_next++}";
+        var dn = $"cn={name},ou=users,{BaseDn}";
+        await _connection.AddAsync(new LdapEntry(dn, new LdapAttributeSet
         {
             new LdapAttribute("objectClass", ["top", "person"]),
-            new LdapAttribute("cn", $"new{_next}"),
+            new LdapAttribute("cn", name),
             new LdapAttribute("sn", "New"),
         }));
-        _connection.Delete(dn);
+        await _connection.DeleteAsync(dn);
     }
 }

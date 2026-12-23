@@ -8,21 +8,21 @@ namespace DotLdap.Testing.Benchmarks;
 /// </summary>
 internal static class Client
 {
-    public static LdapConnection Connect(string host, int port, string dn, string password)
+    public static async Task<LdapConnection> ConnectAsync(string host, int port, string dn, string password)
     {
         var connection = new LdapConnection();
-        connection.Connect(host, port);
-        connection.Bind(dn, password);
+        await connection.ConnectAsync(host, port);
+        await connection.BindAsync(dn, password);
         return connection;
     }
 
-    public static int Count(LdapConnection connection, string baseDn, string filter, int scope = LdapConnection.ScopeSub)
+    public static async Task<int> CountAsync(LdapConnection connection, string baseDn, string filter, int scope = LdapConnection.ScopeSub)
     {
-        var results = connection.Search(baseDn, scope, filter, ["cn"], false);
+        var results = await connection.SearchAsync(baseDn, scope, filter, ["cn"], false);
         var count = 0;
-        while (results.HasMore())
+        while (await results.HasMoreAsync())
         {
-            results.Next();
+            await results.NextAsync();
             count++;
         }
         return count;

@@ -7,19 +7,19 @@ namespace DotLdap.Testing.Benchmarks;
 public class StartupBenchmarks
 {
     [Benchmark(Description = "New server, connect, bind, search, dispose")]
-    public int NewServerPerTest()
+    public async Task<int> NewServerPerTest()
     {
         using var server = LdapTestServer.Create().WithUser("alice", "alice-secret").Start();
-        using var connection = Client.Connect(server.Host, server.Port, "uid=alice,ou=users,dc=example,dc=com", "alice-secret");
-        return Client.Count(connection, "dc=example,dc=com", "(uid=alice)");
+        using var connection = await Client.ConnectAsync(server.Host, server.Port, "uid=alice,ou=users,dc=example,dc=com", "alice-secret");
+        return await Client.CountAsync(connection, "dc=example,dc=com", "(uid=alice)");
     }
 
     [Benchmark(Description = "New Active Directory server, connect, bind by UPN, search, dispose")]
-    public int NewActiveDirectoryServerPerTest()
+    public async Task<int> NewActiveDirectoryServerPerTest()
     {
         using var server = LdapTestServer.Create().AsActiveDirectory().WithBaseDn("DC=corp,DC=example,DC=com")
             .WithUser("alice", "alice-secret").Start();
-        using var connection = Client.Connect(server.Host, server.Port, "alice@corp.example.com", "alice-secret");
-        return Client.Count(connection, "DC=corp,DC=example,DC=com", "(sAMAccountName=alice)");
+        using var connection = await Client.ConnectAsync(server.Host, server.Port, "alice@corp.example.com", "alice-secret");
+        return await Client.CountAsync(connection, "DC=corp,DC=example,DC=com", "(sAMAccountName=alice)");
     }
 }

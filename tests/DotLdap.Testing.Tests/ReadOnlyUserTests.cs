@@ -312,14 +312,14 @@ public class ReadOnlyUserTests
     }
 
     [Fact]
-    public void Sasl_plain_logs_a_read_only_user_in_as_read_only()
+    public async Task Sasl_plain_logs_a_read_only_user_in_as_read_only()
     {
         using var server = Generic().Start();
         using var novell = new Novell.Directory.Ldap.LdapConnection();
-        novell.Connect(server.Host, server.Port);
-        novell.Bind(new Novell.Directory.Ldap.Sasl.SaslPlainRequest("reader", "reader-secret"));
+        await novell.ConnectAsync(server.Host, server.Port, TestContext.Current.CancellationToken);
+        await novell.BindAsync(new Novell.Directory.Ldap.Sasl.SaslPlainRequest("reader", "reader-secret"), TestContext.Current.CancellationToken);
 
-        var error = Assert.Throws<Novell.Directory.Ldap.LdapException>(() => novell.Delete(AliceDn));
+        var error = await Assert.ThrowsAsync<Novell.Directory.Ldap.LdapException>(() => novell.DeleteAsync(AliceDn, TestContext.Current.CancellationToken));
         Assert.Equal(Novell.Directory.Ldap.LdapException.InsufficientAccessRights, error.ResultCode);
         Assert.True(server.Directory.Exists(AliceDn));
     }
