@@ -13,7 +13,38 @@ public sealed class EntryAttribute(string name)
 
     private System.Collections.ObjectModel.ReadOnlyCollection<byte[]>? _view;
 
+    /// <summary>For reading; <see cref="Append"/> and <see cref="RemoveAll"/> change the values.</summary>
     internal List<byte[]> Items { get; } = [];
+
+    // The values that are DNs, normalized. Made at the first question and kept up to date from then on, so that filling a
+    // group one member at a time does not parse all its members for each new one.
+    private HashSet<string>? _names;
+
+    internal void Append(byte[][] values)
+    {
+        Items.AddRange(values);
+        if (_names is not null) AddNames(_names, values);
+    }
+
+    internal int RemoveAll(Predicate<byte[]> match)
+    {
+        _names = null; // another value may still spell the same name
+        return Items.RemoveAll(match);
+    }
+
+    /// <summary>True when one of the values is this DN, however it is spelled.</summary>
+    internal bool HasName(DistinguishedName dn)
+    {
+        if (_names is null) AddNames(_names = new HashSet<string>(StringComparer.Ordinal), Items);
+        return _names.Contains(dn.Normalized);
+    }
+
+    private static void AddNames(HashSet<string> names, IEnumerable<byte[]> values)
+    {
+        foreach (var value in values)
+            if (DistinguishedName.TryParse(Utf8.String(value), out var name)) names.Add(name.Normalized);
+    }
+
     /// <summary>The values read as UTF-8.</summary>
     public IEnumerable<string> StringValues => Values.Select(v => Utf8.String(v));
 }
@@ -59,7 +90,7 @@ public sealed class Entry
     {
         if (values.Length == 0) return this;
         if (!_attributes.TryGetValue(name, out var attribute)) _attributes[name] = attribute = new EntryAttribute(name);
-        attribute.Items.AddRange(values);
+        attribute.Append(values);
         return this;
     }
 
@@ -75,7 +106,7 @@ public sealed class Entry
     public bool RemoveValue(string name, string value)
     {
         if (!_attributes.TryGetValue(name, out var attribute)) return false;
-        var removed = attribute.Items.RemoveAll(v => string.Equals(Utf8.String(v), value, StringComparison.OrdinalIgnoreCase)) > 0;
+        var removed = attribute.RemoveAll(v => string.Equals(Utf8.String(v), value, StringComparison.OrdinalIgnoreCase)) > 0;
         if (attribute.Values.Count == 0) _attributes.Remove(name);
         return removed;
     }
@@ -83,6 +114,10 @@ public sealed class Entry
     /// <summary>True when the entry has the attribute.</summary>
     /// <param name="name">The attribute name.</param>
     public bool Has(string name) => _attributes.ContainsKey(name);
+
+    /// <summary>True when a value of the attribute is this DN, however it is spelled.</summary>
+    internal bool HasName(string name, DistinguishedName dn) =>
+        _attributes.TryGetValue(name, out var attribute) && attribute.HasName(dn);
 
     /// <summary>The values of an attribute as bytes; empty when the entry does not have it.</summary>
     /// <param name="name">The attribute name.</param>

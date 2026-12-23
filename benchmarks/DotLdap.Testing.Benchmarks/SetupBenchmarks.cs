@@ -29,6 +29,14 @@ public class SetupBenchmarks
         return directory.Count;
     }
 
+    [Benchmark(Description = "AddUser, all in one group")]
+    public int AddUsersToGroup()
+    {
+        var directory = new InMemoryDirectory();
+        for (var i = 0; i < Users; i++) directory.AddUser($"user{i}", "secret", u => u.MemberOf("everyone"));
+        return directory.Count;
+    }
+
     [Benchmark(Description = "AddUser, Active Directory flavour")]
     public int AddActiveDirectoryUsers()
     {

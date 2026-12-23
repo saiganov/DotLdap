@@ -103,8 +103,7 @@ public static class DirectorySeedExtensions
     internal static void AddMember(this InMemoryDirectory directory, DistinguishedName group, DistinguishedName member) =>
         directory.Update(group, g =>
         {
-            if (!g.GetStrings("member").Any(m => DistinguishedName.TryParse(m, out var present) && present.Equals(member)))
-                g.Add("member", member.ToString());
+            if (!g.HasName("member", member)) g.Add("member", member.ToString());
         });
 
     /// <summary>Loads LDIF content records. Returns the number of entries added.</summary>
