@@ -116,10 +116,12 @@ public sealed partial class InMemoryDirectory : IDirectoryView
     }
 
     /// <summary>Registers a computed attribute; a later registration replaces an earlier one with the same name.</summary>
+    /// <exception cref="InvalidOperationException">It is <c>entryUUID</c> and <see cref="GenerateEntryUuids"/> is on.</exception>
     public InMemoryDirectory AddVirtualAttribute(IVirtualAttributeProvider provider)
     {
         lock (_gate)
         {
+            if (IsGeneratedEntryUuid(provider.AttributeName)) throw ComputedAndGenerated();
             _virtual.RemoveAll(p => p.AttributeName.Equals(provider.AttributeName, StringComparison.OrdinalIgnoreCase));
             _virtual.Add(provider);
             _schema = null;
@@ -145,7 +147,7 @@ public sealed partial class InMemoryDirectory : IDirectoryView
     /// </summary>
     /// <param name="entry">The entry.</param>
     /// <returns>This directory, for chaining.</returns>
-    /// <exception cref="ArgumentException">The entry is the root DSE.</exception>
+    /// <exception cref="ArgumentException">The entry is the root DSE, or brings an entryUUID that is none, or not the one in its name, while <see cref="GenerateEntryUuids"/> is on.</exception>
     /// <exception cref="InvalidOperationException">An entry has the name already.</exception>
     public InMemoryDirectory Add(Entry entry)
     {
@@ -153,6 +155,7 @@ public sealed partial class InMemoryDirectory : IDirectoryView
         {
             if (entry.Dn.IsRoot) throw new ArgumentException("The root DSE cannot be added as an entry.");
             var stored = entry.Clone();
+            if (EntryUuidProblem(stored) is { } problem) throw new ArgumentException($"Entry '{entry.Dn}': {problem}", nameof(entry));
             // Test data that brings its own "Domain Users" takes the place of the one created automatically.
             var replaced = Layout.IsActiveDirectory && IsThisDomainsDomainUsers(stored) ? GeneratedDomainUsers() : null;
             // So does an explicit entry for a container that so far only existed because something below it
@@ -169,6 +172,8 @@ public sealed partial class InMemoryDirectory : IDirectoryView
             if (placeholder is not null && _index.ContainsKey(entry.Dn.Normalized))
             {
                 _placeholders.Remove(placeholder);
+                // Still the same entry, now with its data: a client may have read its entryUUID already.
+                if (!stored.Has(EntryUuid)) stored.SetBinary(EntryUuid, placeholder.GetValues(EntryUuid).ToArray());
                 ReplaceStored(placeholder, stored);
             }
             else
@@ -309,12 +314,14 @@ public sealed partial class InMemoryDirectory : IDirectoryView
     /// As <see cref="Search(DistinguishedName, SearchScope, LdapFilter)"/>, but computes operational virtual
     /// attributes (tokenGroups...) only when <paramref name="requested"/> names them or holds "+". A server
     /// search would not return the others anyway, and some are expensive to compute for every entry.
+    /// Attributes in <paramref name="hidden"/> are neither returned nor matched by the filter.
     /// </summary>
-    internal IReadOnlyList<Entry> Search(DistinguishedName baseDn, SearchScope scope, LdapFilter filter, IReadOnlyList<string>? requested)
+    internal IReadOnlyList<Entry> Search(DistinguishedName baseDn, SearchScope scope, LdapFilter filter, IReadOnlyList<string>? requested,
+        IReadOnlySet<string>? hidden = null)
     {
         lock (_gate)
         {
-            var evaluator = new FilterEvaluator(this);
+            var evaluator = new FilterEvaluator(this, hidden);
             var result = new List<Entry>();
             foreach (var entry in _entries)
             {
@@ -324,7 +331,7 @@ public sealed partial class InMemoryDirectory : IDirectoryView
                     SearchScope.SingleLevel => entry.Dn.IsChildOf(baseDn),
                     _ => entry.Dn.IsWithin(baseDn),
                 };
-                if (inScope && evaluator.Matches(filter, entry)) result.Add(Materialize(entry, requested));
+                if (inScope && evaluator.Matches(filter, entry)) result.Add(Materialize(entry, requested, hidden));
             }
             return result;
         }
@@ -517,13 +524,13 @@ public sealed partial class InMemoryDirectory : IDirectoryView
         _domainUsers = incoming.Dn;
     }
 
-    private Entry Materialize(Entry entry, IReadOnlyList<string>? requested)
+    private Entry Materialize(Entry entry, IReadOnlyList<string>? requested, IReadOnlySet<string>? hidden = null)
     {
-        var copy = entry.Clone();
+        var copy = hidden is null ? entry.Clone() : CloneWithout(entry, hidden);
         var allOperational = requested is null || requested.Contains("+");
         foreach (var provider in _virtual)
         {
-            if (copy.Has(provider.AttributeName)) continue;
+            if (copy.Has(provider.AttributeName) || hidden?.Contains(provider.AttributeName) == true) continue;
             if (provider.IsOperational && !allOperational
                 && !requested!.Any(r => FilterEvaluator.StripOptions(r).Equals(provider.AttributeName, StringComparison.OrdinalIgnoreCase)))
                 continue;
@@ -534,6 +541,7 @@ public sealed partial class InMemoryDirectory : IDirectoryView
 
     private void Store(Entry entry)
     {
+        EnsureEntryUuid(entry);
         _index.Add(entry.Dn.Normalized, entry);
         _entries.Add(entry);
         Invalidate();
@@ -548,6 +556,11 @@ public sealed partial class InMemoryDirectory : IDirectoryView
             if (_index.ContainsKey(current.Normalized)) break;
             missing.Push(current);
         }
+        // All of them before the first is stored: an entry that is refused leaves nothing behind.
+        foreach (var parent in missing)
+        {
+            if (EntryUuidProblem(new Entry(parent)) is { } problem) throw new ArgumentException($"Entry '{parent}': {problem}");
+        }
         foreach (var parent in missing)
         {
             var rdn = parent.Leaf!;
@@ -560,6 +573,7 @@ public sealed partial class InMemoryDirectory : IDirectoryView
                 _ => new[] { "top", "extensibleObject" },
             };
             var created = new Entry(parent).Set("objectClass", objectClass).Set(rdn.Type, rdn.Value);
+            TakeEntryUuidFromName(created);
             if (Layout.IsActiveDirectory) ActiveDirectory.ApplyDefaults(created, Layout);
             Store(created);
             _placeholders.Add(created);

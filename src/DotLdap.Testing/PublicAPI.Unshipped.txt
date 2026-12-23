@@ -92,6 +92,8 @@ DotLdap.Testing.InMemoryDirectory.DefineAttribute(string! name) -> DotLdap.Testi
 DotLdap.Testing.InMemoryDirectory.DefineAttribute(string! name, DotLdap.Testing.AttributeSyntax syntax, bool singleValued = false) -> DotLdap.Testing.InMemoryDirectory!
 DotLdap.Testing.InMemoryDirectory.Exists(DotLdap.Testing.DistinguishedName! dn) -> bool
 DotLdap.Testing.InMemoryDirectory.Find(DotLdap.Testing.DistinguishedName! dn) -> DotLdap.Testing.Entry?
+DotLdap.Testing.InMemoryDirectory.GenerateEntryUuids.get -> bool
+DotLdap.Testing.InMemoryDirectory.GenerateEntryUuids.set -> void
 DotLdap.Testing.InMemoryDirectory.GroupsOf(DotLdap.Testing.DistinguishedName! member, bool transitive) -> System.Collections.Generic.IReadOnlyCollection<DotLdap.Testing.DistinguishedName!>!
 DotLdap.Testing.InMemoryDirectory.InMemoryDirectory(DotLdap.Testing.DirectoryLayout? layout = null) -> void
 DotLdap.Testing.InMemoryDirectory.IsReadOnly(DotLdap.Testing.DistinguishedName! user) -> bool
@@ -104,6 +106,7 @@ DotLdap.Testing.InMemoryDirectory.SchemaChecks.get -> bool
 DotLdap.Testing.InMemoryDirectory.SchemaChecks.set -> void
 DotLdap.Testing.InMemoryDirectory.Search(DotLdap.Testing.DistinguishedName! baseDn, DotLdap.Testing.Protocol.SearchScope scope, DotLdap.Testing.Protocol.LdapFilter! filter) -> System.Collections.Generic.IReadOnlyList<DotLdap.Testing.Entry!>!
 DotLdap.Testing.InMemoryDirectory.Search(string! baseDn, DotLdap.Testing.Protocol.SearchScope scope, string! filter) -> System.Collections.Generic.IReadOnlyList<DotLdap.Testing.Entry!>!
+DotLdap.Testing.InMemoryDirectory.SetHiddenAttributes(DotLdap.Testing.DistinguishedName? client, params string![]! attributes) -> DotLdap.Testing.InMemoryDirectory!
 DotLdap.Testing.InMemoryDirectory.SetReadOnly(DotLdap.Testing.DistinguishedName! user, bool readOnly = true) -> DotLdap.Testing.InMemoryDirectory!
 DotLdap.Testing.InMemoryDirectory.SyntaxOf(string! attributeName) -> DotLdap.Testing.AttributeSyntax
 DotLdap.Testing.InMemoryDirectory.Update(DotLdap.Testing.DistinguishedName! dn, System.Action<DotLdap.Testing.Entry!>! change) -> bool
@@ -154,12 +157,15 @@ DotLdap.Testing.LdapTestServerBuilder.AsActiveDirectory() -> DotLdap.Testing.Lda
 DotLdap.Testing.LdapTestServerBuilder.Configure(System.Action<DotLdap.Testing.InMemoryDirectory!>! seed) -> DotLdap.Testing.LdapTestServerBuilder!
 DotLdap.Testing.LdapTestServerBuilder.LdapTestServerBuilder() -> void
 DotLdap.Testing.LdapTestServerBuilder.Start() -> DotLdap.Testing.LdapTestServer!
+DotLdap.Testing.LdapTestServerBuilder.WithAttributesHiddenFromAnonymous(params string![]! attributes) -> DotLdap.Testing.LdapTestServerBuilder!
 DotLdap.Testing.LdapTestServerBuilder.WithBaseDn(string! baseDn) -> DotLdap.Testing.LdapTestServerBuilder!
 DotLdap.Testing.LdapTestServerBuilder.WithContainers(string? users = null, string? groups = null) -> DotLdap.Testing.LdapTestServerBuilder!
 DotLdap.Testing.LdapTestServerBuilder.WithDefaultReferral(params string![]! urls) -> DotLdap.Testing.LdapTestServerBuilder!
 DotLdap.Testing.LdapTestServerBuilder.WithEntry(string! dn, System.Action<DotLdap.Testing.Entry!>! configure) -> DotLdap.Testing.LdapTestServerBuilder!
+DotLdap.Testing.LdapTestServerBuilder.WithEntryUuids(bool enable = true) -> DotLdap.Testing.LdapTestServerBuilder!
 DotLdap.Testing.LdapTestServerBuilder.WithFlavor(DotLdap.Testing.DirectoryFlavor flavor) -> DotLdap.Testing.LdapTestServerBuilder!
 DotLdap.Testing.LdapTestServerBuilder.WithGroup(string! name, params string![]! members) -> DotLdap.Testing.LdapTestServerBuilder!
+DotLdap.Testing.LdapTestServerBuilder.WithHiddenAttributes(string! nameOrDn, params string![]! attributes) -> DotLdap.Testing.LdapTestServerBuilder!
 DotLdap.Testing.LdapTestServerBuilder.WithJson(string! json) -> DotLdap.Testing.LdapTestServerBuilder!
 DotLdap.Testing.LdapTestServerBuilder.WithJsonFile(string! path) -> DotLdap.Testing.LdapTestServerBuilder!
 DotLdap.Testing.LdapTestServerBuilder.WithLdif(string! ldif) -> DotLdap.Testing.LdapTestServerBuilder!

@@ -367,7 +367,8 @@ internal sealed class LdapSession(LdapTestServer server, TcpClient client, long 
             }
             // A sort key may be a computed attribute the client did not ask to see.
             IReadOnlyList<string> needed = sortKeys.Count == 0 ? search.Attributes : [.. search.Attributes, .. sortKeys.Select(k => k.Attribute)];
-            entries = _directory.Search(baseDn, search.Scope, search.Filter, needed);
+            // What is hidden from this client is gone from here on: for sorting too, whose order would tell.
+            entries = _directory.Search(baseDn, search.Scope, search.Filter, needed, _directory.HiddenFrom(_boundDn));
             if (!_manageDsaIt && _directory.ReferralsBelow(baseDn, search.Scope) is { Count: > 0 } found)
             {
                 // What lies behind a referral entry is another server's to return, the entry itself included.
@@ -557,7 +558,8 @@ internal sealed class LdapSession(LdapTestServer server, TcpClient client, long 
         {
             return false;
         }
-        var matches = _directory.Search(DistinguishedName.Root, SearchScope.WholeSubtree, filter, requested: []);
+        // An id hidden from this client finds nothing, as in a filter.
+        var matches = _directory.Search(DistinguishedName.Root, SearchScope.WholeSubtree, filter, requested: [], _directory.HiddenFrom(_boundDn));
         if (matches.Count == 1) dn = matches[0].Dn;
         return true;
     }
@@ -881,6 +883,8 @@ internal sealed class LdapSession(LdapTestServer server, TcpClient client, long 
         if (Refer(dn) is { } elsewhere) return elsewhere;
         var matches = _directory.Search(dn, SearchScope.BaseObject, new LdapFilter.Present("objectClass"), [compare.Attribute]);
         if (matches.Count == 0) return new LdapResult(ResultCode.NoSuchObject);
+        if (_directory.HiddenFrom(_boundDn)?.Contains(FilterEvaluator.StripOptions(compare.Attribute)) == true)
+            return new LdapResult(ResultCode.InsufficientAccessRights, $"Insufficient access to {compare.Attribute}.");
         var equal = matches[0].GetValues(compare.Attribute).Any(v => FilterEvaluator.ValueEquals(compare.Attribute, v, compare.Value));
         return new LdapResult(equal ? ResultCode.CompareTrue : ResultCode.CompareFalse);
     }
