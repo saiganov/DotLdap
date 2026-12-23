@@ -18,11 +18,7 @@ public class OperationBenchmarks
         _server = LdapTestServer.Create().WithUser("admin", "admin-secret")
             .Configure(d =>
             {
-                for (var i = 0; i < 10_000; i++) d.AddUser($"user{i}", "secret");
-                // Each group at once: MemberOf on every user compares the new member with all the group has so far.
-                var tenths = Enumerable.Range(0, 10_000).ToLookup(i => i % 10 == 0, i => $"user{i}");
-                d.AddGroup("tenth", [.. tenths[true]]);
-                d.AddGroup("rest", [.. tenths[false]]);
+                for (var i = 0; i < 10_000; i++) d.AddUser($"user{i}", "secret", u => u.MemberOf(i % 10 == 0 ? "tenth" : "rest"));
             })
             .Start();
         _connection = await Client.ConnectAsync(_server.Host, _server.Port, "uid=admin,ou=users," + BaseDn, "admin-secret");
