@@ -1,5 +1,6 @@
 using DotLdap.Testing;
 using DotLdap.Testing.Protocol;
+using LdapException = Novell.Directory.Ldap.LdapException;
 
 namespace DotLdap.Sample.ActiveDirectory.Tests;
 
@@ -84,6 +85,106 @@ public sealed class AccountServiceTests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() => _accounts.GroupsOfAsync("al*", Cancel));
         var search = (SearchRequest)_dc.Last<SearchRequest>()!.Request;
         Assert.Contains(@"(sAMAccountName=al\2a)", search.Filter.ToString());
+    }
+
+    [Fact]
+    public async Task Names_with_the_special_characters_of_a_filter_are_found()
+    {
+        const string zoe = @"CN=Zoe (Ops),CN=Users," + Domain;
+        _dc.Directory.Add(zoe, e => e
+            .Set("objectClass", "top", "person", "organizationalPerson", "user").Set("cn", "Zoe (Ops)").Set("sAMAccountName", @"zoe(ops)\1"));
+        _dc.Directory.AddGroup("Operators", zoe);
+
+        Assert.Equal(["Operators"], await _accounts.GroupsOfAsync(@"zoe(ops)\1", Cancel));
+    }
+
+    [Fact]
+    public async Task Only_people_have_groups_and_only_groups_are_listed()
+    {
+        _dc.Directory.Add("CN=Printer pool,CN=Users," + Domain, e => e
+            .Set("objectClass", "top", "container").Set("cn", "Printer pool").Set("member", "CN=alice,CN=Users," + Domain));
+
+        Assert.DoesNotContain("Printer pool", await _accounts.GroupsOfAsync("alice", Cancel));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _accounts.GroupsOfAsync("Developers", Cancel));
+    }
+
+    [Fact]
+    public async Task An_unknown_data_code_is_a_refusal_and_a_busy_server_is_an_error()
+    {
+        using (_dc.Intercept(c => c.Request is BindRequest ? new LdapResult(ResultCode.InvalidCredentials, "AcceptSecurityContext error, data 999, v4563") : null))
+            Assert.Equal(LoginResult.Refused, await _accounts.LogInAsync("alice@corp.example.com", "alice-secret", Cancel));
+
+        using (_dc.FailWith<BindRequest>(ResultCode.Busy))
+        {
+            var e = await Assert.ThrowsAsync<LdapException>(() => _accounts.LogInAsync("alice@corp.example.com", "alice-secret", Cancel));
+            Assert.Equal(LdapException.Busy, e.ResultCode);
+        }
+    }
+
+    [Fact]
+    public async Task A_server_with_another_certificate_never_sees_the_password()
+    {
+        var accounts = new AccountService(Settings(_dc) with { ValidateCertificate = (_, _, _, _) => false });
+
+        await Assert.ThrowsAnyAsync<Exception>(() => accounts.LogInAsync("alice@corp.example.com", "alice-secret", Cancel));
+        Assert.DoesNotContain(_dc.Requests, r => r.Request is BindRequest);
+    }
+
+    [Fact]
+    public async Task A_cancelled_call_does_not_connect()
+    {
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _accounts.LogInAsync("alice@corp.example.com", "alice-secret", cancelled.Token));
+        Assert.Empty(_dc.Requests);
+    }
+
+    [Fact]
+    public async Task A_login_cancelled_while_the_server_answers_does_not_succeed()
+    {
+        using var cancel = new CancellationTokenSource();
+        using var _ = CancelOn<BindRequest>(cancel);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _accounts.LogInAsync("alice@corp.example.com", "alice-secret", cancel.Token));
+    }
+
+    [Fact]
+    public async Task A_reset_cancelled_during_the_search_changes_no_password()
+    {
+        using var cancel = new CancellationTokenSource();
+        using var _ = CancelOn<SearchRequest>(cancel);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _accounts.ResetPasswordAsync("alice", "N3w-Passw0rd!", mustChange: false, cancel.Token));
+        Assert.DoesNotContain(_dc.Requests, r => r.Request is ModifyRequest);
+    }
+
+    /// <summary>Cancels when a request of this type arrives; the server then answers it as usual.</summary>
+    private IDisposable CancelOn<T>(CancellationTokenSource cancel) => _dc.Intercept(c =>
+    {
+        if (c.Request is T) cancel.Cancel();
+        return null;
+    });
+
+    [Fact]
+    public async Task A_server_that_does_not_answer_runs_into_the_timeout()
+    {
+        using var release = new ManualResetEventSlim();
+        using var _ = _dc.Intercept(c =>
+        {
+            if (c.Request is BindRequest) release.Wait(TimeSpan.FromSeconds(20));
+            return null;
+        });
+        var accounts = new AccountService(Settings(_dc) with { Timeout = TimeSpan.FromSeconds(2) });
+        try
+        {
+            var e = await Assert.ThrowsAnyAsync<LdapException>(() => accounts.LogInAsync("alice@corp.example.com", "alice-secret", Cancel));
+            Assert.Equal(LdapException.LdapTimeout, e.ResultCode);
+        }
+        finally
+        {
+            release.Set();
+        }
     }
 
     [Fact]

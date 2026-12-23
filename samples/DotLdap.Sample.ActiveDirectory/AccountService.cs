@@ -32,12 +32,20 @@ public sealed record DomainSettings(string Host, int Port, string BaseDn, string
     /// which is what production wants.
     /// </summary>
     public System.Net.Security.RemoteCertificateValidationCallback? ValidateCertificate { get; init; }
+
+    /// <summary>How long to wait for the connection, and then for each answer.</summary>
+    public TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(10);
 }
 
 /// <summary>
 /// What a typical line-of-business application does with Active Directory over ldaps://: log a user in by UPN or
 /// <c>DOMAIN\user</c> and say why it failed, list the user's groups including nested ones, and reset a password.
 /// </summary>
+/// <remarks>
+/// Novell's client looks at a cancellation token while it connects, but not while it waits for an answer, and that wait
+/// holds the calling thread. So a cancelled call ends with the answer it is waiting for, or with the timeout, and sends
+/// nothing more after that.
+/// </remarks>
 public sealed partial class AccountService(DomainSettings settings)
 {
     /// <summary>Logs a user in. The reason for a refusal is the data code in the domain controller's message.</summary>
@@ -112,13 +120,16 @@ public sealed partial class AccountService(DomainSettings settings)
     /// <summary>
     /// The entries of a search, without its continuation references: a subtree search from the domain root of a real
     /// domain controller also returns references to DomainDnsZones, ForestDnsZones and Configuration, which Novell
-    /// reports as an LdapReferralException from NextAsync() when it does not follow referrals. Reading the results with
-    /// <c>await foreach</c> would end at the first of them, so this asks for one result at a time.
+    /// reports as an LdapReferralException from NextAsync() when it does not follow referrals. <c>await foreach</c>
+    /// over the results would throw at the first of them and could not go on, so this asks for one result at a time.
     /// </summary>
     private static async IAsyncEnumerable<LdapEntry> EntriesAsync(ILdapSearchResults results, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        while (await results.HasMoreAsync(cancellationToken))
+        while (true)
         {
+            var more = await results.HasMoreAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!more) yield break;
             LdapEntry entry;
             try
             {
@@ -136,11 +147,16 @@ public sealed partial class AccountService(DomainSettings settings)
     {
         var options = new LdapConnectionOptions().UseSsl();
         if (settings.ValidateCertificate is { } validate) options = options.ConfigureRemoteCertificateValidationCallback(validate);
-        var connection = new LdapConnection(options) { ConnectionTimeout = 10_000 };
+        var connection = new LdapConnection(options)
+        {
+            ConnectionTimeout = (int)settings.Timeout.TotalMilliseconds, // connecting only
+            Constraints = new LdapConstraints { TimeLimit = (int)settings.Timeout.TotalMilliseconds }, // each answer
+        };
         try
         {
             await connection.ConnectAsync(settings.Host, settings.Port, cancellationToken);
             await connection.BindAsync(user, password, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             return connection;
         }
         catch

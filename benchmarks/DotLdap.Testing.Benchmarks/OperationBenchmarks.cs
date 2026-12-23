@@ -35,9 +35,6 @@ public class OperationBenchmarks
         _server.Dispose();
     }
 
-    [IterationSetup(Target = nameof(AddAndDelete))]
-    public void Next() => _next++;
-
     [Benchmark(Description = "Bind")]
     public Task Bind() => _connection.BindAsync("uid=user5000,ou=users," + BaseDn, "secret");
 
@@ -53,11 +50,12 @@ public class OperationBenchmarks
     [Benchmark(Description = "Add and delete an entry")]
     public async Task AddAndDelete()
     {
-        var dn = $"cn=new{_next},ou=users,{BaseDn}";
+        var name = $"new{_next++}";
+        var dn = $"cn={name},ou=users,{BaseDn}";
         await _connection.AddAsync(new LdapEntry(dn, new LdapAttributeSet
         {
             new LdapAttribute("objectClass", ["top", "person"]),
-            new LdapAttribute("cn", $"new{_next}"),
+            new LdapAttribute("cn", name),
             new LdapAttribute("sn", "New"),
         }));
         await _connection.DeleteAsync(dn);

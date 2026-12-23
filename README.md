@@ -268,7 +268,7 @@ Time to the first green test: from the moment the OS starts a fresh process to a
 | DotLdap.Testing | 0.23 s |
 | OpenLDAP started by Testcontainers (`bitnamilegacy/openldap:2.6.10-debian-12-r1`) | 5.3 s |
 
-After that, a test that builds its own server costs a few milliseconds, most of it the client connecting and disconnecting:
+After that, a test that builds its own server costs about ten milliseconds, nearly all of it the client's connect, bind and search:
 
 | Benchmark (through Novell.Directory.Ldap over TCP) | Mean | Allocated |
 |---|---:|---:|
@@ -276,7 +276,7 @@ After that, a test that builds its own server costs a few milliseconds, most of 
 | The same in the Active Directory flavour, bind by UPN | 9.5 ms | 411 KB |
 | Bind | 0.8 ms | 108 KB |
 | Compare | 1.2 ms | 109 KB |
-| Add and delete an entry | 8.1 ms | 299 KB |
+| Add and delete an entry | 2.8 ms | 220 KB |
 | Search one user by `uid` among 10,000 | 6.0 ms | 2.1 MB |
 | Search 1,000 of 10,000 users by `memberOf` | 130 ms | 122 MB |
 | Seed 100 users with `AddUser` (in process, no client) | 0.75 ms | 1.1 MB |
@@ -285,10 +285,10 @@ After that, a test that builds its own server costs a few milliseconds, most of 
 
 A search looks at every entry: there are no indexes, which is right for the few hundred entries a test usually has. A filter on `memberOf` computes the attribute for each entry it looks at, which is what makes the last search slow with 10,000 users.
 
-Measured on 4 cores of an Intel Xeon at 2.1 GHz (a shared cloud machine, so expect the times to vary by a third), Ubuntu 24.04, .NET 10.0.16, BenchmarkDotNet 0.15.8 with 15 iterations of 250 ms, Novell.Directory.Ldap 4.1.0 as the client (managed, so no native library is measured along with the server), Docker 29. The client is a good part of the small figures: with its version 3.6.0 on the same machine a bind took 0.39 ms and 68 KB, a compare 0.84 ms and 67 KB, and the first line 7.7 ms and 198 KB. The benchmarks are in `benchmarks/DotLdap.Testing.Benchmarks` and run by hand, not in CI:
+Measured on 4 cores of an Intel Xeon at 2.1 GHz (a shared cloud machine, so expect the times to vary by a third), Ubuntu 24.04, .NET 10.0.16, BenchmarkDotNet 0.15.8, Novell.Directory.Ldap 4.1.0 as the client (managed, so no native library is measured along with the server), Docker 29. The client is a good part of the small figures: with its version 3.6.0 on the same machine a bind took 0.39 ms and 68 KB, a compare 0.84 ms and 67 KB, and the first line 7.7 ms and 198 KB. The benchmarks are in `benchmarks/DotLdap.Testing.Benchmarks` and run by hand, not in CI:
 
 ```bash
-dotnet run -c Release --project benchmarks/DotLdap.Testing.Benchmarks -- --filter '*'   # BenchmarkDotNet
+dotnet run -c Release --project benchmarks/DotLdap.Testing.Benchmarks -- --filter '*' --warmupCount 5 --iterationCount 15 --iterationTime 250   # BenchmarkDotNet
 dotnet run -c Release --project benchmarks/DotLdap.Testing.Benchmarks -- startup        # first green test vs OpenLDAP (needs Docker)
 ```
 
