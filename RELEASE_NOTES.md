@@ -4,6 +4,7 @@ The public API may still change before 1.0.
 
 - Generated `entryUUID` for the generic flavour (`WithEntryUuids()`, off by default) that survives changes and renames.
 - Attributes hidden from a client by its bind DN (`WithHiddenAttributes`, `WithAttributesHiddenFromAnonymous`), in search results, filters, Compare and sorting.
+- Filling a large group is fast: 10,000 users with `MemberOf` the same group take under a second instead of minutes. `AddToGroup` and memberships from JSON gain as well.
 
 #### 0.1.0 (preview) ####
 
