@@ -51,8 +51,8 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <VersionPrefix>0.1.0</VersionPrefix>
-    <!-- Pre-release until 1.0: local and CI packs are 0.1.0-preview. A v* tag sets the whole Version instead. -->
+    <VersionPrefix>0.2.0</VersionPrefix>
+    <!-- Pre-release until 1.0: local and CI packs are 0.2.0-preview. A v* tag sets the whole Version instead. -->
     <VersionSuffix>preview</VersionSuffix>
   </PropertyGroup>
 
